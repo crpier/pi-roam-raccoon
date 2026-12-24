@@ -1,3 +1,4 @@
+import { planMigration } from "./migration.ts";
 import { installAutomations } from "./automations/server.ts";
 import {
   defineFacet,
@@ -41,6 +42,19 @@ const Revisions = knowledge.table("revisions", {
     at: str(),
   },
   key: ["id", "revision"],
+});
+// Record pins select the schema for historical reads and purge checks. For
+// legacy rows, collection@0 freezes the last compatible additive schema.
+const Schemas = knowledge.table("schemas", {
+  version: 1,
+  key: ["id", "revision"],
+  columns: { id: str(), revision: int(), schema: int() },
+});
+// Only revision numbers, never copies of potentially purged documents.
+const Migrations = knowledge.table("migrations", {
+  version: 1,
+  key: ["id", "revision"],
+  columns: { id: str(), revision: int(), snapshot: str() },
 });
 // Separate membership keeps the original heads and revision schemas intact.
 // A zero revision reserves a purged slug against delayed create retries.
@@ -90,7 +104,9 @@ export default defineFacet((host, self) => {
   host.serve(Store, (_, self) => {
     const heads = self.table(Heads),
       versions = self.table(Revisions),
-      removed = self.table(Removed);
+      removed = self.table(Removed),
+      schemas = self.table(Schemas),
+      migrations = self.table(Migrations);
     return {
       // Never enter run(): it creates starter collections on first agent use.
       page: ({ after, text, trash }, ctx) =>
@@ -170,11 +186,19 @@ export default defineFacet((host, self) => {
             const id = body.collection;
             const owner =
               (await tx.get(heads, { id })) ?? (await tx.get(removed, { id }));
-            if (owner?.revision)
+            if (owner?.revision) {
+              const selected =
+                (await tx.get(schemas, {
+                  id: row.id,
+                  revision: row.revision,
+                })) ?? (await tx.get(schemas, { id, revision: 0 }));
               fields = JSON.parse(
-                (await tx.get(versions, { id, revision: owner.revision }))!
-                  .body,
+                (await tx.get(versions, {
+                  id,
+                  revision: selected?.schema ?? owner.revision,
+                }))!.body,
               ).fields;
+            }
           }
           return JSON.stringify({
             ...row,
@@ -186,20 +210,22 @@ export default defineFacet((host, self) => {
           });
         }, ctx),
       run: async ({ input: { op, id, revision, body }, workspace }, ctx) => {
-        await self.tx(async (tx) => {
-          for (const { id, ...spec } of starters) {
-            if (await tx.get(heads, { id })) continue;
-            const head = { id, revision: 1 };
-            tx.put(versions, {
-              ...head,
-              body: JSON.stringify({ kind: "collection", ...spec }),
-              at: new Date().toISOString(),
-              source: workspace,
-            });
-            tx.put(heads, head);
-          }
-          return null;
-        }, ctx);
+        const migrating = op === "preview" || op === "migrate";
+        if (!migrating)
+          await self.tx(async (tx) => {
+            for (const { id, ...spec } of starters) {
+              if (await tx.get(heads, { id })) continue;
+              const head = { id, revision: 1 };
+              tx.put(versions, {
+                ...head,
+                body: JSON.stringify({ kind: "collection", ...spec }),
+                at: new Date().toISOString(),
+                source: workspace,
+              });
+              tx.put(heads, head);
+            }
+            return null;
+          }, ctx);
         return self.tx(async (tx) => {
           const fail = (error: string) => JSON.stringify({ error });
           if (op === "find") {
@@ -258,13 +284,101 @@ export default defineFacet((host, self) => {
           if (!/^[a-z][a-z0-9-]{0,62}$/.test(id) || revision < 0)
             return fail("invalid id or revision");
           const current = (await tx.get(heads, { id }))?.revision ?? 0;
+          const source = {
+            active: () => tx.rows(heads, query(Heads)),
+            removed: () => tx.rows(removed, query(Removed)),
+            load: async ({
+              id,
+              revision,
+            }: {
+              id: string;
+              revision: number;
+            }): Promise<Entry> => ({
+              id,
+              revision,
+              doc: JSON.parse((await tx.get(versions, { id, revision }))!.body),
+            }),
+          };
+          if (migrating) {
+            if (!revision || revision !== current)
+              return fail("migration revision conflict");
+            let plan;
+            try {
+              plan = await planMigration(
+                {
+                  ...source,
+                  journal: async (head) => {
+                    const row = await tx.get(migrations, head);
+                    return row ? JSON.parse(row.snapshot) : undefined;
+                  },
+                },
+                { id, revision },
+                body,
+              );
+            } catch (e) {
+              if (e instanceof RangeError) return fail(e.message);
+              throw e;
+            }
+            if (op === "preview")
+              return JSON.stringify({ ...plan.summary, status: "preview" });
+            if (!plan.confirm)
+              return fail("preview first; supply confirm token");
+            const at = new Date().toISOString();
+            for (const [owner, n] of Object.entries(
+              plan.snapshot.collections,
+            )) {
+              const legacy = { id: owner, revision: 0 };
+              if (!(await tx.get(schemas, legacy)))
+                tx.put(schemas, { ...legacy, schema: n });
+            }
+            for (const { doc, ...head } of plan.writes) {
+              if (doc.kind === "record")
+                tx.put(schemas, {
+                  ...head,
+                  schema: plan.snapshot.collections[doc.collection]! + 1,
+                });
+              tx.put(versions, {
+                ...head,
+                body: JSON.stringify(doc),
+                source: workspace,
+                at,
+              });
+              tx.put(heads, head);
+            }
+            tx.put(migrations, {
+              id,
+              revision: revision + 1,
+              snapshot: JSON.stringify(plan.snapshot),
+            });
+            return JSON.stringify({
+              status: "migrated",
+              id,
+              revision: revision + 1,
+              affected: plan.writes.length,
+            });
+          }
           if (op === "delete" || op === "restore" || op === "purge") {
             const at = new Date().toISOString();
             return JSON.stringify(
               await transition(
                 {
-                  active: () => tx.rows(heads, query(Heads)),
-                  removed: () => tx.rows(removed, query(Removed)),
+                  ...source,
+                  historicalSchema: async ({ id, revision, doc }) => {
+                    if (doc.kind !== "record") return;
+                    const pin =
+                      (await tx.get(schemas, { id, revision })) ??
+                      (await tx.get(schemas, {
+                        id: doc.collection,
+                        revision: 0,
+                      }));
+                    if (pin)
+                      return (
+                        await source.load({
+                          id: doc.collection,
+                          revision: pin.schema,
+                        })
+                      ).doc;
+                  },
                   async *history() {
                     for await (const r of tx.rows(versions, query(Revisions)))
                       yield {
@@ -273,19 +387,18 @@ export default defineFacet((host, self) => {
                         doc: JSON.parse(r.body),
                       };
                   },
-                  load: async ({ id, revision }): Promise<Entry> => ({
-                    id,
-                    revision,
-                    doc: JSON.parse(
-                      (await tx.get(versions, { id, revision }))!.body,
-                    ),
-                  }),
                   hide: ({ id, revision }, root) => {
                     tx.delete(heads, { id });
                     tx.put(removed, { id, revision, root, at });
                   },
-                  revive: ({ id, revision, doc }) => {
+                  revive: async ({ id, revision, doc }) => {
                     const head = { id, revision: revision + 1 };
+                    if (doc.kind === "record") {
+                      const owner =
+                        (await tx.get(heads, { id: doc.collection })) ??
+                        (await tx.get(removed, { id: doc.collection }));
+                      tx.put(schemas, { ...head, schema: owner!.revision });
+                    }
                     tx.delete(removed, { id });
                     tx.put(heads, head);
                     tx.put(versions, {
@@ -296,8 +409,13 @@ export default defineFacet((host, self) => {
                     });
                   },
                   erase: ({ id, revision }) => {
-                    for (let n = 1; n <= revision; n++)
-                      tx.delete(versions, { id, revision: n });
+                    tx.delete(schemas, { id, revision: 0 });
+                    for (let n = 1; n <= revision; n++) {
+                      const key = { id, revision: n };
+                      tx.delete(versions, key);
+                      tx.delete(schemas, key);
+                      tx.delete(migrations, key);
+                    }
                     tx.put(removed, { id, revision: 0, root: "", at: "" });
                   },
                 },
@@ -315,9 +433,18 @@ export default defineFacet((host, self) => {
               id,
               revision: revision || current,
             });
-            return row
-              ? JSON.stringify({ ...row, body: JSON.parse(row.body) })
-              : fail("not found");
+            if (!row) return fail("not found");
+            const doc = JSON.parse(row.body);
+            const pin =
+              doc.kind === "record"
+                ? ((await tx.get(schemas, { id, revision: row.revision })) ??
+                  (await tx.get(schemas, { id: doc.collection, revision: 0 })))
+                : undefined;
+            return JSON.stringify({
+              ...row,
+              body: doc,
+              schemaRevision: pin?.schema,
+            });
           }
           if (op !== "save" && op !== "correct" && op !== "file")
             return fail("unknown operation");
@@ -354,6 +481,12 @@ export default defineFacet((host, self) => {
               ? JSON.stringify({ ...next, replayed: true, current })
               : fail("revision conflict");
           }
+          if (value.kind === "record")
+            tx.put(schemas, {
+              ...next,
+              schema: (await tx.get(heads, { id: String(value.collection) }))!
+                .revision,
+            });
           tx.put(versions, {
             ...next,
             body: JSON.stringify(value),

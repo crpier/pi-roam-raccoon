@@ -9,8 +9,9 @@ export type Lifecycle = {
   removed: () => AsyncIterable<Removed>;
   history: () => AsyncIterable<Entry>;
   load: (head: Head) => Promise<Entry>;
+  historicalSchema?: (entry: Entry) => Promise<Entry["doc"] | undefined>;
   hide: (entry: Entry, root: string) => void;
-  revive: (entry: Entry) => void;
+  revive: (entry: Entry) => void | Promise<void>;
   erase: (entry: Entry) => void;
 };
 const fail = (error: string) => ({ error });
@@ -94,15 +95,18 @@ export async function transition(
     )
       return fail("nonempty collection: provide exact members {id:revision}");
   } else if (body) return fail("restore takes empty body");
-  async function dependencies(doc: Entry["doc"]) {
+  async function dependencies(entry: Entry) {
+    const { doc } = entry;
     if (doc.kind !== "record") return [];
-    const owner = await schema(doc.collection);
+    const owner =
+      (op === "purge" ? await db.historicalSchema?.(entry) : undefined) ??
+      (await schema(doc.collection));
     if (owner.kind !== "collection") throw Error("Missing schema");
     return [doc.collection, ...references(owner.fields, doc.values)];
   }
   if (op === "restore") {
     for (const e of group.values())
-      for (const dep of await dependencies(e.doc))
+      for (const dep of await dependencies(e))
         if (!group.has(dep) && !active.has(dep))
           return fail(`restore dependency first: ${dep}`);
   } else {
@@ -113,14 +117,14 @@ export async function transition(
     }
     for await (const e of op === "purge" ? db.history() : current()) {
       if (group.has(e.id)) continue;
-      if ((await dependencies(e.doc)).some((dep) => group.has(dep)))
+      if ((await dependencies(e)).some((dep) => group.has(dep)))
         return fail(`referenced by ${e.id}@${e.revision}`);
     }
   }
   // No writes until every guard passes. Any storage error aborts the transaction.
   for (const e of group.values()) {
     if (op === "delete") db.hide(e, id);
-    else if (op === "restore") db.revive(e);
+    else if (op === "restore") await db.revive(e);
     else db.erase(e);
   }
   return {

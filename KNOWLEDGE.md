@@ -4,7 +4,7 @@ One personal wiki for owner-only sessions in Pi Roam.
 
 Enabled by default on new installations. To opt out: session settings → Agent tools → Raccoon Knowledge → Override here → disable wiki. The nearest switch applies. The server checks the calling agent’s own session and its agent audience before and after each request, not the workspace where an inherited switch lives. Shared sessions are denied. Existing installations with a disabled switch retain it. All enabled sessions have the same read/write access. Results may reach model providers and remain in transcripts if later shared. Rechecking access after the transaction cannot undo a write already committed during a sharing change; read back before retrying. Not isolation from trusted shell code.
 
-The first authorized operation creates `wiki` (content: text, links: ref list) and `inbox` (same plus source: text, filing enabled) if absent. No historical import. Wiki Memory runs by default as described below. The agent gets brief guidance to retain useful knowledge as you converse. It is not guaranteed to save everything. Ask for a specific save or lookup when it matters. Revisions persist through reversible deletion; see Trash below. Never save secrets.
+The first authorized operation other than preview or migrate creates `wiki` (content: text, links: ref list) and `inbox` (same plus source: text, filing enabled) if absent. No historical import. Wiki Memory runs by default as described below. The agent gets brief guidance to retain useful knowledge as you converse. It is not guaranteed to save everything. Ask for a specific save or lookup when it matters. Revisions persist through reversible deletion; see Trash below. Never save secrets.
 
 `tools.raccoon__knowledge__tools__wiki` accepts `{op,id,revision,body}`. `read` uses an empty body and 0 for current or a positive revision; `save` takes a full JSON string with 0 for creation or the expected revision. Parse `data` for the result or validation error. Read each reference by its id and optional pin. Stable lowercase slugs share one namespace. Revisions retain source workspace and server time, not evidence of personal endorsement.
 
@@ -107,7 +107,7 @@ Use `wiki` in an enabled owner-only session. Parse `data` for `status` or `error
 3. `restore` with root id, root revision and empty body restores the group. Restore any missing dependencies first. Each restored entry receives a fresh head revision; earlier pins work again. Separately deleted records stay deleted.
 4. Only on an explicit permanent removal request, `purge` a trashed group with the same manifest and exact confirmation in the body, e.g. `{"confirm":"purge:sample@3"}`. Any surviving wiki revision referring to the group blocks purge, even an old or trashed revision. Successful purge drops all grouped revision bodies and retains only reserved IDs. This is logical removal from Knowledge, not secure disk erasure or cleanup of separate messages, backups, logs or model providers. Confirmation is an exact-input guard, not independent proof of human consent.
 
-Delete scans current heads and purge scans all revisions. Restoration relies on additive schema compatibility. Title changes use ordinary save; field rename/removal and collection merge are not supported migrations. Filing still requires source opt-in. Do not use trash as a substitute for suppressing unwanted learning: a new note under a different id could still be learned.
+Delete scans current heads and purge scans all revisions. Restore keeps the old shape: a migration is blocked while any member is in trash. Title changes use ordinary save. For restructuring see [Collection migrations](#collection-migrations). Filing still requires source opt-in. Do not use trash as a substitute for suppressing unwanted learning: a new note under a different id could still be learned.
 
 ## Knowledge app (0.5.0)
 
@@ -116,3 +116,30 @@ Open Knowledge in the Pi app switcher or `/?app=raccoon.knowledge.app`. This is 
 Collections show schemas and current members. Records include Memory; the Memory tab isolates personal notes, including suppressed ones, tentative patterns and saved evidence where available. Source links open the revision's workspace in Coding, not the exact message. Older revisions show historical content alongside **current** relationships. Trash is separate, including its link scope; links across active/trash boundaries may not resolve in that view. No recovery or deletion buttons.
 
 Search in Collections or Records matches all words across current IDs, field names and values. Memory and Trash search only their own scope. Each query scans in 48-row transactions; summaries are kept in page memory, not a second index. The list is not a single point-in-time snapshot. Refresh after changes.
+
+
+## Collection migrations
+
+Use `save` for ordinary edits and adding optional fields. Use `wiki` with `preview` and `migrate` for incompatible changes. The agent computes replacement values in Code Mode; no user code runs in the storage transaction.
+
+Example: turn a Jellyfin flag into a list of platforms without losing the reason for adding a movie. Suppose `bucket-list` at revision 2 has just one member, `scanner` at revision 3. Read the current documents first, then pass the following as a JSON string in `body` with `op:"preview", id:"bucket-list", revision:2`:
+
+```json
+{
+  "collections": {
+    "bucket-list": {"revision":2,"fields":{"why":"text","availability":[{"platform":"text","available":"boolean"}]}}
+  },
+  "records": {
+    "scanner": {"revision":3,"values":{"why":"Philip K. Dick adaptation","availability":[{"platform":"Jellyfin","available":true}]}}
+  }
+}
+```
+
+1. Name **every** participating collection and active member with its current revision. Page through `find` until `next` is null. For unchanged entries use just `{"revision":N}`. `fields` and `values` are **full replacements**, not patches. Preserve unrelated data and leave unknowns absent. A migration does not check Jellyfin or invent missing reasons.
+2. Inspect `schemaChanges` and `recordChanges` (changed top-level keys and moves) and compare the proposed values against the originals. Renames appear as removal plus addition. Validation cannot tell whether an omission was intentional. Confirm destructive changes with the owner. Preview makes no writes. The token binds the request, not human approval.
+3. Send `op:"migrate"` at the same id and revision with the same plan in the same key order plus `confirm` set to the preview's `token`. The server validates again, then advances **every** listed revision together, retaining IDs, titles, occurrence times and policies. A conflict requires a fresh read and preview. After an uncertain response inspect the current revisions before acting.
+4. Undo: use the **same anchor collection** and the **returned revision** (3 here). Preview `{"undo":true}` and apply `{"undo":true,"confirm":"<token>"}`. This appends new revisions from the originals. Undo refuses changed or missing members, new members, or unavailable references. The journal stores revision numbers keyed by IDs, not body copies. Undo is not a backup.
+
+Split or merge by including all source and destination collections and setting `collection` on moving records. Create missing destinations first using `save`. Empty sources remain; undo does not remove previously created collections. Outbound moves require `allowFiling:true`; exact undo can return a record even from a non-filing destination. Policies, IDs, sealed and correctable collections, Inbox, Wiki and personal notes cannot be changed through migration. Restore any trashed members first. Limits: 8 collections, 100 records total, 256,000 JS string units per plan including confirmation, normal 8,000 per document. Validation scans active and trashed heads.
+
+Historical record reads may include `schemaRevision`: read that revision of the record's owner to interpret old values. Older installations didn't pin schemas, so their pre-upgrade records use the last compatible additive schema before the first migration. **Do not downgrade a migrated store**: older code uses current fields for historical links, including purge checks.
