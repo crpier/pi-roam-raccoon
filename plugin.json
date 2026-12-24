@@ -1,0 +1,11 @@
+{
+  "name": "raccoon.knowledge",
+  "title": "Raccoon",
+  "description": "Personal knowledge, memory, dreaming and scheduled follow-ups for owner-only sessions.",
+  "requires": [
+    "pi.harness",
+    "pi.coding",
+    "pi.sessions"
+  ],
+  "version": "0.6.0"
+}

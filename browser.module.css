@@ -1,0 +1,308 @@
+.shell {
+  --line: color-mix(in srgb, currentColor 15%, transparent);
+  --soft: color-mix(in srgb, currentColor 6%, transparent);
+  --accent: light-dark(#166752, #8ddbc6);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  font: inherit;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color-scheme: inherit;
+}
+.shell * {
+  box-sizing: border-box;
+}
+.shell h1,
+.shell h2,
+.shell h3,
+.shell p {
+  margin: 0;
+}
+.shell h1 {
+  font-size: 19px;
+}
+.shell h2 {
+  font-size: clamp(22px, 3vw, 30px);
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+.shell h3 {
+  margin-top: 24px;
+  font-size: 15px;
+}
+.shell small,
+.scroll > p,
+.shell dt {
+  font-size: 13px;
+  opacity: 0.76;
+}
+.shell button,
+.shell input {
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  padding: 7px 10px;
+  overflow-wrap: anywhere;
+}
+.shell button:hover,
+.shell button[aria-pressed="true"] {
+  background: var(--soft);
+}
+.shell button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.shell button:focus-visible,
+.shell input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.shell a,
+.shell .link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  padding: 0;
+}
+.top,
+.bar,
+.shell nav,
+.related {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.top {
+  padding: 9px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.top button {
+  margin-left: auto;
+  font-size: 14px;
+}
+.split {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: clamp(330px, 32vw, 420px) minmax(0, 1fr);
+  flex: 1;
+}
+.shell aside {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px;
+  border-right: 1px solid var(--line);
+}
+.shell nav {
+  gap: 2px;
+  justify-content: space-between;
+  font-size: 14px;
+}
+.shell nav button {
+  padding: 8px;
+}
+.shell nav button[aria-pressed="true"],
+.shell .row[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+}
+.shell input {
+  border: 1px solid var(--line);
+  margin: 12px 0;
+  width: 100%;
+  cursor: text;
+  font-size: 16px;
+}
+.scroll,
+.shell main {
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.scroll {
+  flex: 1;
+}
+.scroll > p {
+  margin: 4px 10px 10px;
+}
+.shell .row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  width: 100%;
+  padding: 11px 12px;
+}
+.row strong {
+  font-size: 15px;
+  font-weight: 550;
+}
+.shell main {
+  padding: clamp(16px, 3vw, 42px);
+}
+.shell article {
+  max-width: 780px;
+  margin: auto;
+}
+.bar,
+.shell .related {
+  justify-content: space-between;
+}
+.bar {
+  margin-bottom: 14px;
+}
+.shell article > small {
+  display: block;
+  margin: 10px 0 24px;
+}
+.shell .back {
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+.empty {
+  height: 100%;
+  display: grid;
+  place-content: center;
+  gap: 12px;
+  text-align: center;
+  opacity: 0.78;
+}
+.shell dl {
+  margin: 10px 0;
+}
+.shell dl > div {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.shell dt {
+  text-transform: capitalize;
+}
+.shell dd {
+  margin: 4px 0 0;
+}
+.shell ol {
+  padding-left: 22px;
+}
+.value,
+.shell pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.shell details,
+.sample,
+.shell blockquote {
+  margin: 16px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.shell summary {
+  cursor: pointer;
+  font-size: 14px;
+}
+.shell .related {
+  width: 100%;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 12px 4px;
+}
+.shell blockquote {
+  border-left: 3px solid var(--accent);
+  font-size: 18px;
+}
+.tag {
+  color: var(--accent);
+  font-size: 14px;
+}
+.sample p {
+  margin: 8px 0;
+}
+.shell pre {
+  font-size: 13px;
+}
+@media (max-width: 740px) {
+  .split {
+    display: flex;
+    flex-direction: column;
+  }
+  .shell aside,
+  .shell main {
+    flex: 1;
+    border: 0;
+  }
+  .shell[data-selected="true"] aside,
+  .shell[data-selected="false"] main {
+    display: none;
+  }
+  .shell nav button {
+    padding: 9px 5px;
+  }
+  .top {
+    padding: 8px 12px;
+  }
+  .shell button {
+    min-height: 38px;
+  }
+  .shell .link {
+    min-height: 0;
+  }
+  .shell nav {
+    font-size: 13px;
+  }
+}
+.stats {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.stats button {
+  min-width: 100px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+.stats strong {
+  display: block;
+  font-size: 24px;
+  color: var(--accent);
+}
+.latest {
+  text-align: left;
+  min-width: 0;
+  width: min(500px, 100%);
+}
+.latest .related span {
+  text-overflow: ellipsis;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.empty {
+  height: auto;
+  min-height: 100%;
+  opacity: 1;
+  grid-template-columns: minmax(0, 540px);
+}
+.shell [data-json="key"] {
+  color: light-dark(#194fa3, #91caff);
+  font-weight: 600;
+}
+.shell [data-json="string"] {
+  color: light-dark(#126539, #9cd8a3);
+}
+.shell [data-json="number"] {
+  color: light-dark(#994409, #ffbd80);
+}
+.shell [data-json="literal"] {
+  color: light-dark(#8238a0, #dda6ff);
+}
