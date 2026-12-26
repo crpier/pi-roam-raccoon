@@ -22,6 +22,7 @@ import { ownerOnly } from "./access.ts";
 import { discover, parseFilter } from "./discovery.ts";
 import { transition, type Entry } from "./lifecycle.ts";
 import { validate } from "./schema.ts";
+import { collectionQuery } from "./query.ts";
 const flags = knowledge.thingValue(
   Knowledge,
   "switches",
@@ -211,7 +212,7 @@ export default defineFacet((host, self) => {
         }, ctx),
       run: async ({ input: { op, id, revision, body }, workspace }, ctx) => {
         const migrating = op === "preview" || op === "migrate";
-        if (!migrating)
+        if (!migrating && op !== "query")
           await self.tx(async (tx) => {
             for (const { id, ...spec } of starters) {
               if (await tx.get(heads, { id })) continue;
@@ -228,6 +229,35 @@ export default defineFacet((host, self) => {
           }, ctx);
         return self.tx(async (tx) => {
           const fail = (error: string) => JSON.stringify({ error });
+          if (op === "query") {
+            try {
+              return JSON.stringify(
+                await collectionQuery(body, {
+                  owner: async (id) => {
+                    const owner = await tx.get(heads, { id });
+                    if (!owner) return;
+                    const row = await tx.get(versions, {
+                      id,
+                      revision: owner.revision,
+                    });
+                    return {
+                      doc: JSON.parse(row!.body),
+                      revision: owner.revision,
+                    };
+                  },
+                  heads: () =>
+                    tx.rows(
+                      heads,
+                      query(Heads).orderBy((r) => r.id, "asc"),
+                    ),
+                  revision: async (head) => (await tx.get(versions, head))!,
+                }),
+              );
+            } catch (e) {
+              if (e instanceof RangeError) return fail(e.message);
+              throw e;
+            }
+          }
           if (op === "find") {
             const f = parseFilter(body);
             if (!f) return fail("invalid discovery filter");

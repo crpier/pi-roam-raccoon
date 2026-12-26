@@ -4,7 +4,7 @@ One personal wiki for owner-only sessions in Pi Roam.
 
 Enabled by default on new installations. To opt out: session settings → Agent tools → Raccoon Knowledge → Override here → disable wiki. The nearest switch applies. The server checks the calling agent’s own session and its agent audience before and after each request, not the workspace where an inherited switch lives. Shared sessions are denied. Existing installations with a disabled switch retain it. All enabled sessions have the same read/write access. Results may reach model providers and remain in transcripts if later shared. Rechecking access after the transaction cannot undo a write already committed during a sharing change; read back before retrying. Not isolation from trusted shell code.
 
-The first authorized operation other than preview or migrate creates `wiki` (content: text, links: ref list) and `inbox` (same plus source: text, filing enabled) if absent. No historical import. Wiki Memory runs by default as described below. The agent gets brief guidance to retain useful knowledge as you converse. It is not guaranteed to save everything. Ask for a specific save or lookup when it matters. Revisions persist through reversible deletion; see Trash below. Never save secrets.
+The first authorized operation other than query, preview or migrate creates `wiki` (content: text, links: ref list) and `inbox` (same plus source: text, filing enabled) if absent. No historical import. Wiki Memory runs by default as described below. The agent gets brief guidance to retain useful knowledge as you converse. It is not guaranteed to save everything. Ask for a specific save or lookup when it matters. Revisions persist through reversible deletion; see Trash below. Never save secrets.
 
 `tools.raccoon__knowledge__tools__wiki` accepts `{op,id,revision,body}`. `read` uses an empty body and 0 for current or a positive revision; `save` takes a full JSON string with 0 for creation or the expected revision. Parse `data` for the result or validation error. Read each reference by its id and optional pin. Stable lowercase slugs share one namespace. Revisions retain source workspace and server time, not evidence of personal endorsement.
 
@@ -18,7 +18,7 @@ Example bodies, in creation order:
 {"kind":"record","collection":"recipes","title":"Soup","values":{"ingredients":[{"item":"onion","grams":500}]}}
 ```
 
-Optional declared fields only. Other types: `boolean` and `ref` (`{"id":"soup","revision":1}` or `{"id":"soup"}`). Add fields without changing existing types. No ranked search, automatic inbox or calculation execution. Body limit 8000 JS string units, 32 references, schema depth 6, 256 nodes per validation. No real personal data until access and recovery review.
+Optional declared fields only. Besides the scalar types below, use `boolean` and `ref` (`{"id":"soup","revision":1}` or `{"id":"soup"}`). Add fields without changing existing types. No ranked search, automatic inbox or calculation execution. Body limit 8000 JS string units, 32 references, schema depth 6, 256 nodes per validation. No real personal data until access and recovery review.
 
 ## Finding your way around
 
@@ -32,12 +32,60 @@ Read promising hits with `wiki`. A topic guide is an ordinary record, for exampl
 
 Pass `next` as `after` with the same filters until null, even after an empty page. Each call checks up to 128 current documents in ascending slug order, plus schema reads as needed. Limit 1–20 hits (default 10). Pages are independent transactions; restart the search if concurrent edits matter. This prototype deliberately scans instead of persisting an index. Measure larger workloads before relying on it for a large wiki.
 
+## Querying a collection
+
+Use `tools.raccoon__knowledge__tools__query` for structured questions about one collection. It reads current records only. Use `find` for discovery, free text across the wiki and backlinks, and `wiki` for full records and historical revisions. No upgrade step or new index: existing fields retain their types. A date stored as `text` is still text until explicitly [migrated](#collection-migrations).
+
+For example, a collection with ID `subscriptions` could declare:
+
+```json
+{"kind":"collection","title":"Subscriptions","fields":{"renews":"date","checked":"datetime","status":{"$enum":["active","paused","ended"]},"cost":"number","currency":"text","tags":["text"]}}
+```
+
+1. `date` is a real calendar day like `2028-02-29`, with no time zone. `datetime` is an instant like `2028-02-28T23:15:00Z` or `2028-02-29T01:15+02:00`. These two compare equal. Use `YYYY-MM-DDTHH:mm[:ss[.sss]]` with `Z` or `±HH:mm`, 1–3 fractional digits if present, years 0001–9999 locally and in UTC. No implicit local zone or date-to-instant conversions.
+2. `{"$enum":["active","paused","ended"]}` accepts exactly one of the strings and sorts in declaration order. Use 1–64 unique, trimmed choices of 1–120 characters each. Append choices with an ordinary schema save. Removing, renaming or reordering them requires migration. These types work inside objects and lists too.
+
+To list active subscriptions renewing in February, earliest first:
+
+```js
+const page = JSON.parse((await tools.raccoon__knowledge__tools__query({
+  collection: "subscriptions",
+  where: [
+    {field:"status", op:"eq", value:"active"},
+    {field:"renews", op:"between", value:["2028-02-01", "2028-02-29"]}
+  ],
+  orderBy: [{field:"renews", direction:"asc"}, {field:"cost", direction:"desc"}],
+  select: ["renews", "cost", "currency"], limit: 10
+})).data);
+```
+
+1. `where` accepts one test, an array of tests (AND), or nested `{and:[...]}`, `{or:[...]}`, `{not:...}`. Omit for all. Use `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, inclusive `between` with a pair, or `in` / `notIn` with 1–100 alternatives. Operands must match the field type. For a half-open interval use `gte` and `lt`.
+2. `contains` on a list tests exact membership of a scalar, not a substring. On text, `contains` and `startsWith` normalize to NFC and lowercase. Other text comparisons are exact, ordered by UTF-16 code units. Booleans sort false first. Use a target ID string for `ref`; revision pins do not change the target. Dotted paths like `billing.amount` traverse objects, not lists or references.
+3. `set` and `missing` take no `value` and work on any declared field. Zero, false and empty lists are present. A missing comparison is unknown, even when negated; only true matches. To include undated records, use an explicit `or` with `{field:"renews",op:"missing"}`.
+4. Also query `$id`, `$title`, `$revision`, `$createdAt` (first revision), `$updatedAt` (current revision), and `$occurredAt` (optional reported event time in epoch milliseconds). Creation and update are server datetimes, not event time. Results include ID, title preview, revision, timestamps and any `select`ed top-level fields under `values` (1–12; absent values omitted). Ordering uses up to six scalar fields, missing last in either direction, then ID ascending.
+
+To total costs by currency across **all** matching records, replace `select` and `orderBy` with aggregate options:
+
+```json
+{
+  "collection":"subscriptions",
+  "where":{"field":"status","op":"eq","value":"active"},
+  "groupBy":["currency"],
+  "aggregate":[{"op":"count","as":"n"},{"op":"sum","field":"cost","as":"total"},{"op":"min","field":"renews","as":"next_renewal"}],
+  "orderBy":[{"field":"n","direction":"desc"}]
+}
+```
+
+Each aggregate item has `group` and `values`. Use 1–12 unique lowercase snake_case aliases, distinct from group keys. `count` counts rows or, with a field, present values. `sum` and `average` require numbers; `min` and `max` take any scalar. Metrics ignore missing values; without inputs counts are zero and other metrics are null. Numbers use JavaScript precision. Omit `groupBy` for one overall result, or group by 1–4 scalar fields. Absent keys group as null, instants as UTC and references by ID. Order by group fields or aliases; ties use ascending group keys.
+
+Check for `error` before using `{matched,total,items,next}`. `matched` counts records before aggregation and pagination; `total` counts result rows. Request 1–20 rows (default 20, also bounded by 16,000 serialized item characters). Pass `next` as `after` until null. Each page is a new transaction; restart if the query or collection changed. Queries are read-only and bounded to 12,000 input characters, 64 filter nodes, eight levels of nesting and 4,096 active wiki documents scanned per call. Over-limit scans return an error, never a partial aggregate.
+
 ## Collection behavior
 
 Set `mutation` and `allowFiling` when creating a collection. Omitted settings mean `editable` and `false`, including for older collections. Preserve these settings in full replacements. Policy changes require a future explicit migration, not an ordinary schema edit. Every mode allows new records via `save` at expected revision 0.
 
 1. `editable`: change existing records with `save`. A small manual shortlist can be one editable record with an ordered `['ref']` field; reordering references does not edit their targets.
-2. `correctable`: one stable record ID per occurrence. Use `correct` with a positive expected revision, the full replacement record and a top-level `reason` (1–500 characters). `find` returns the current account once. Read earlier revisions individually to inspect corrections. Record optional `occurredAt` (epoch milliseconds) separately from the server's `at`; preserve it across replacements unless correcting it. Missing event time is unknown. Results are still slug-ordered.
+2. `correctable`: one stable record ID per occurrence. Use `correct` with a positive expected revision, the full replacement record and a top-level `reason` (1–500 characters). `find` returns the current account once. Read earlier revisions individually to inspect corrections. Record optional `occurredAt` (epoch milliseconds) separately from the server's `at`; preserve it across replacements unless correcting it. Missing event time is unknown. `find` results are still slug-ordered; `query` can sort on `$occurredAt`.
 3. `sealed`: no entry edits or corrections. This preserves the record, not the contents of live links. Pin references when their revision matters. Not tamper-proof storage.
 
 For an Inbox, choose `editable` with `allowFiling:true`. Use `file` with the current revision and a replacement record naming a different editable collection. The destination validates the replacement. References and history keep the original ID. To turn a capture into a ledger observation or immutable source, create a separate entry linked to the capture instead.
