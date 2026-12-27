@@ -1,6 +1,16 @@
 import type { Entry } from "./lifecycle.ts";
 import type { Head } from "./discovery.ts";
 
+// Read-time defaults also cover collections created before descriptions.
+const purposes = new Map([
+  ["wiki", "General reference pages that don't fit a specific collection."],
+  ["inbox", "Unfiled notes awaiting organization."],
+  [
+    "personal-notes",
+    "Wiki Memory's managed preferences, observations and tentative patterns.",
+  ],
+]);
+
 // Only live heads, never a second copy of the wiki. Prefer broad coverage
 // over a single verbose schema. Every returned line is complete JSON.
 export function makeDirectory() {
@@ -28,7 +38,7 @@ export function makeDirectory() {
       const line = JSON.stringify({
         id,
         title: doc.title.slice(0, 100),
-        description: doc.description?.slice(0, 180),
+        description: (doc.description ?? purposes.get(id))?.slice(0, 180),
         ...(fields.length <= 180
           ? { fields: doc.fields }
           : {

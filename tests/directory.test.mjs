@@ -109,3 +109,17 @@ test("purpose is optional bounded collection metadata", async () => {
   for (const description of [3, "x".repeat(501)])
     await assert.rejects(save({ ...projects, description }), /description/);
 });
+
+test("legacy starter purposes yield to explicit descriptions", async () => {
+  const { docs, prompt } = fixture();
+  const inbox = {
+    kind: "collection",
+    title: "Inbox",
+    fields: { content: "text" },
+  };
+  docs.set("inbox", inbox);
+  assert.match(await prompt(), /Unfiled notes/);
+  docs.set("inbox", { ...inbox, description: "My custom purpose" });
+  assert.match(await prompt(), /My custom purpose/);
+  assert.doesNotMatch(await prompt(), /Unfiled notes/);
+});
