@@ -1,3 +1,5 @@
+import { applySemantics } from "./semantics.ts";
+
 type Obj = Record<string, unknown>;
 const object = (v: unknown): v is Obj =>
   !!v && typeof v === "object" && !Array.isArray(v);
@@ -104,12 +106,14 @@ export async function validate(
             "kind",
             "title",
             "description",
+            "semantics",
             "fields",
             "mutation",
             "allowFiling",
           ].includes(k),
         ),
     );
+    applySemantics(doc, old, false);
     shape(doc.fields);
     // All fields are optional. Adding fields is safe, removing or retyping
     // existing ones would require validating/migrating the entire collection.
@@ -136,6 +140,7 @@ export async function validate(
             "values",
             "reason",
             "occurredAt",
+            "semantics",
           ].includes(k),
         ),
     );
@@ -187,8 +192,10 @@ export async function validate(
         : doc.reason === undefined,
       "reason required only for corrections (max 500)",
     );
+    applySemantics(doc, old, (c.mutation ?? "editable") === "editable");
     await check(c.fields, doc.values, "values");
   }
+  requireValid(JSON.stringify(doc).length <= 8000, "stored body exceeds 8000 characters");
   return doc;
 }
 

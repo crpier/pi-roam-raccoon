@@ -22,6 +22,7 @@ import { knowledge, Knowledge, switches, request } from "./contract.ts";
 import { ownerOnly } from "./access.ts";
 import { discover, parseFilter } from "./discovery.ts";
 import { transition, type Entry } from "./lifecycle.ts";
+import { catalog } from "./semantics.ts";
 import { validate } from "./schema.ts";
 const flags = knowledge.thingValue(
   Knowledge,
@@ -212,6 +213,12 @@ export default defineFacet((host, self) => {
           });
         }, ctx),
       run: async ({ input: { op, id, revision, body }, workspace }, ctx) => {
+        if (op === "semantics")
+          return JSON.stringify(
+            id || revision || body
+              ? { error: "semantics requires empty id and body, revision 0" }
+              : catalog,
+          );
         const migrating = op === "preview" || op === "migrate";
         if (!migrating && op !== "directory")
           await self.tx(async (tx) => {

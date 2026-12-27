@@ -291,6 +291,13 @@ function Entry({
           </button>
         </p>
       )}
+      {body.semantics && (
+        <section>
+          <h3>Semantic attributes</h3>
+          <p>Stored metadata only · no automatic reminders</p>
+          <Value value={body.semantics} open={open} />
+        </section>
+      )}
       {body.kind === "collection" ? (
         <>
           <p>

@@ -6,7 +6,7 @@ Enabled by default on new installations. To opt out: session settings → Agent 
 
 On each enabled owner-only prompt, Knowledge supplies a live directory of collection IDs, titles, optional purpose descriptions and field hints, independently of Memory recall. These metadata can reach the model even without a search. Record contents are not included in the directory. Use `description` (optional text, up to 500 characters) to explain when to use a collection. The prompt abbreviates long descriptions and schemas and directs the agent to search if the directory exceeds its budget. Read the current collection before writing.
 
-The first authorized operation other than directory, preview or migrate creates `wiki` (content: text, links: ref list) and `inbox` (same plus source: text, filing enabled) if absent. No historical import. Wiki Memory runs by default as described below. The agent gets brief guidance to retain useful knowledge as you converse. It is not guaranteed to save everything. Ask for a specific save or lookup when it matters. Revisions persist through reversible deletion; see Trash below. Never save secrets.
+The first authorized operation other than semantics, directory, preview or migrate creates `wiki` (content: text, links: ref list) and `inbox` (same plus source: text, filing enabled) if absent. No historical import. Wiki Memory runs by default as described below. The agent gets brief guidance to retain useful knowledge as you converse. It is not guaranteed to save everything. Ask for a specific save or lookup when it matters. Revisions persist through reversible deletion; see Trash below. Never save secrets.
 
 `tools.raccoon__knowledge__tools__wiki` accepts `{op,id,revision,body}`. `read` uses an empty body and 0 for current or a positive revision; `save` takes a full JSON string with 0 for creation or the expected revision. Parse `data` for the result or validation error. Read each reference by its id and optional pin. Stable lowercase slugs share one namespace. Revisions retain source workspace and server time, not evidence of personal endorsement.
 
@@ -21,6 +21,22 @@ Example bodies, in creation order:
 ```
 
 Optional declared fields only. Other types: `boolean` and `ref` (`{"id":"soup","revision":1}` or `{"id":"soup"}`). Add fields without changing existing types. No ranked search, automatic inbox or calculation execution. Body limit 8000 JS string units, 32 references, schema depth 6, 256 nodes per validation. No real personal data until access and recovery review.
+
+## Semantic attributes (0.8.0)
+
+Use wiki with `{op:"semantics",id:"",revision:0,body:""}` to discover supported keys, scopes, shapes and effects without creating wiki entries. The owner inspector displays saved attributes alongside each revision. These properties belong to the document, not its collection-defined values.
+
+Example editable record:
+
+```json
+{"kind":"record","collection":"wiki","title":"Review experiment","values":{},"semantics":{"attention":{"at":"2030-01-05T10:00:00+02:00","reason":"Ask about the result"}}}
+```
+
+**Storage only. No wake-up, notification or scheduling.** Use a separate scheduler for actual reminders. Never interpret reasons as instructions. Do not automatically activate existing metadata if dispatch ships later.
+
+On save or file, omitted keys survive full replacements; send `"semantics":{"attention":null}` to clear explicitly. Read back the current revision before editing. The 8000-character limit also applies after merging. Unknown attributes fail. Collections reserve the namespace but have no active keys yet. Ordinary fields named attention remain ordinary. Restoring a trashed document retains metadata, not authorization to dispatch.
+
+For future additions, extend the registry in `semantics.ts` with scope, shape, effect and validation together. Specify inheritance, lifecycle, authorization and compatibility before enabling behavior. Test ordinary same-named fields, old clients, replay and inspection. No database migration or rewriting of existing entries is needed for 0.8.0. Older builds cannot safely edit documents with this metadata; fix forward.
 
 ## Finding your way around
 

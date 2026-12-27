@@ -10,7 +10,7 @@ export type Filter = {
   select?: string[];
 };
 export type Shape = string | Shape[] | { [key: string]: Shape };
-export type Document =
+export type Document = { semantics?: Record<string, unknown> } & (
   | {
       kind: "collection";
       title: string;
@@ -23,7 +23,8 @@ export type Document =
       collection: string;
       occurredAt?: number;
       values: unknown;
-    };
+    }
+);
 export type Head = { id: string; revision: number };
 const slug = /^[a-z][a-z0-9-]{0,62}$/;
 export function parseFilter(raw: string): Filter | undefined {
