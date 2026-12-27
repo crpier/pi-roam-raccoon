@@ -93,9 +93,21 @@ export async function validate(
       "only editable entries may be filed",
     );
     requireValid(
+      doc.description === undefined ||
+        (typeof doc.description === "string" && doc.description.length <= 500),
+      "collection description must be text up to 500 characters",
+    );
+    requireValid(
       object(doc.fields) &&
         Object.keys(doc).every((k) =>
-          ["kind", "title", "fields", "mutation", "allowFiling"].includes(k),
+          [
+            "kind",
+            "title",
+            "description",
+            "fields",
+            "mutation",
+            "allowFiling",
+          ].includes(k),
         ),
     );
     shape(doc.fields);

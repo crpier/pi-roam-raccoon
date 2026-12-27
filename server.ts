@@ -13,6 +13,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { admitOwner, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
+import { makeDirectory } from "./directory.ts";
 import { slug, summarize } from "./inspect.ts";
 import type { Document, Shape } from "./discovery.ts";
 import { Inspector, inspection, Personal, memorySwitches } from "./contract.ts";
@@ -102,6 +103,7 @@ export default defineFacet((host, self) => {
     { admit: admitOwner, untraced: true },
   );
   host.serve(Store, (_, self) => {
+    const directory = makeDirectory();
     const heads = self.table(Heads),
       versions = self.table(Revisions),
       removed = self.table(Removed),
@@ -211,7 +213,7 @@ export default defineFacet((host, self) => {
         }, ctx),
       run: async ({ input: { op, id, revision, body }, workspace }, ctx) => {
         const migrating = op === "preview" || op === "migrate";
-        if (!migrating)
+        if (!migrating && op !== "directory")
           await self.tx(async (tx) => {
             for (const { id, ...spec } of starters) {
               if (await tx.get(heads, { id })) continue;
@@ -281,9 +283,6 @@ export default defineFacet((host, self) => {
             }
             return JSON.stringify({ items, next: null });
           }
-          if (!/^[a-z][a-z0-9-]{0,62}$/.test(id) || revision < 0)
-            return fail("invalid id or revision");
-          const current = (await tx.get(heads, { id }))?.revision ?? 0;
           const source = {
             active: () => tx.rows(heads, query(Heads)),
             removed: () => tx.rows(removed, query(Removed)),
@@ -299,6 +298,19 @@ export default defineFacet((host, self) => {
               doc: JSON.parse((await tx.get(versions, { id, revision }))!.body),
             }),
           };
+          if (op === "directory")
+            return JSON.stringify(
+              await directory(
+                tx.rows(
+                  heads,
+                  query(Heads).orderBy((r) => r.id, "asc"),
+                ),
+                source.load,
+              ),
+            );
+          if (!/^[a-z][a-z0-9-]{0,62}$/.test(id) || revision < 0)
+            return fail("invalid id or revision");
+          const current = (await tx.get(heads, { id }))?.revision ?? 0;
           if (migrating) {
             if (!revision || revision !== current)
               return fail("migration revision conflict");

@@ -11,7 +11,12 @@ export type Filter = {
 };
 export type Shape = string | Shape[] | { [key: string]: Shape };
 export type Document =
-  | { kind: "collection"; title: string; fields: { [key: string]: Shape } }
+  | {
+      kind: "collection";
+      title: string;
+      description?: string;
+      fields: { [key: string]: Shape };
+    }
   | {
       kind: "record";
       title: string;
