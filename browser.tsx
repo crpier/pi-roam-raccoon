@@ -294,7 +294,12 @@ function Entry({
       {body.semantics && (
         <section>
           <h3>Semantic attributes</h3>
-          <p>Stored metadata only · no automatic reminders</p>
+          {doc.review ? (
+            <p>Review: {doc.review.state} · {doc.review.submissions} submitted
+              {doc.review.next ? " · next check " + doc.review.next : ""}
+              {doc.review.issue ? " · " + doc.review.issue : ""}
+            </p>
+          ) : <p>{n === latest && !doc.removed ? "Not armed" : "Historical metadata"}</p>}
           <Value value={body.semantics} open={open} />
         </section>
       )}

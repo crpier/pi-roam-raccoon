@@ -16,6 +16,7 @@ export type Summary = Head & {
 export type Page = { items: Summary[]; next: string | null };
 export type Detail = Head & {
   latest: number;
+  review?: {state:string; next:string|null; issue?:string; zone:string; submissions:number};
   at: string;
   source: string;
   removed?: string;

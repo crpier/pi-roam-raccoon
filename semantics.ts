@@ -31,7 +31,7 @@ const registry: Record<string, Attribute> = {
       reason: "nonblank text, max 500 characters",
     },
     effect:
-      "Stores a review request only. Does not schedule, notify or dispatch.",
+      "Does not schedule on save. Explicit wiki arm on an editable record schedules a model review in this session; no guaranteed notification.",
     valid: (v) =>
       fields(v) &&
       Object.keys(v).length === 2 &&
@@ -47,7 +47,7 @@ export const catalog = {
     ([name, { scope, shape, effect }]) => ({ name, scope, shape, effect }),
   ),
   usage:
-    "Inspect via wiki read. On a full save or file with expected revision, set top-level semantics:{name:value} using a listed key. Omitted keys persist; use null for a key to remove it. Ordinary values are inert.",
+    "Inspect via wiki read. On a full save or file with expected revision, set top-level semantics:{name:value} using a listed key. Omitted keys persist; use null for a key to remove it. Ordinary values are inert. With owner agreement, op arm with current revision and JSON body {at,reason,zone} (IANA zone) to start or replace a review. Op close clears it with current revision and empty body. Both advance revision. List via reviews (empty id/body, revision 0).",
 };
 
 export function applySemantics(

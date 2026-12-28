@@ -39,6 +39,8 @@ Ask [structured questions](KNOWLEDGE.md#querying-a-collection) like “Which sub
 
 You can also ask to [restructure editable collections](KNOWLEDGE.md#collection-migrations): “Preview changing my bucket list’s Jellyfin flag into a list of platforms.” Back up first. Older versions do not understand historical schemas after a migration.
 
+For agreed follow-through, ask Raccoon to [arm a record review](KNOWLEDGE.md#proactive-record-reviews-0100). Review turns can use the configured model even when you are away. A timestamp by itself is not a schedule.
+
 ## What enabling it means
 
 1. Features default on in owner-only sessions, regardless of the Private flag. Use local overrides to opt out. Recall and Dreaming require Knowledge but can be switched independently. Disabling recall does not erase notes or block ordinary wiki reads.

@@ -32,7 +32,7 @@ const words = knowledge.messages({
     dream: "Dream from new exchanges into the shared wiki",
     info: "On by default in owner-only sessions. Override here to opt out. Requires Knowledge. Dreaming uses additional model calls with new human text, brief assistant question context and existing notes. Reports and tentative patterns become ordinary wiki records visible to all authorized Knowledge sessions even with recall off. No old chats imported.",
     none: "No Wiki Memory here or below.",
-    note: "Enabled by default in owner-only sessions. Override here to opt out. All enabled sessions share one wiki. Results enter the conversation and may reach its model.",
+    note: "Enabled by default in owner-only sessions. Override here to opt out. All enabled sessions share one wiki. Explicitly armed record reviews can start automatic model turns. Results enter the conversation and may reach its model.",
     hidden: "No Raccoon Knowledge here or below.",
     wiki: "Read and edit the shared personal wiki",
   },

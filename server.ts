@@ -4,6 +4,9 @@ import {
   defineFacet,
   query,
   gt,
+  lt,
+  eq,
+  uuidv7,
   forbidden,
   method,
   str,
@@ -22,6 +25,17 @@ import { knowledge, Knowledge, switches, request } from "./contract.ts";
 import { ownerOnly } from "./access.ts";
 import { discover, parseFilter } from "./discovery.ts";
 import { transition, type Entry } from "./lifecycle.ts";
+import { startClock, type Command } from "./attention-clock.ts";
+import {
+  arm,
+  allowedAt,
+  claim,
+  finish,
+  summary,
+  never,
+  type Review,
+  type Gate,
+} from "./attention.ts";
 import { catalog } from "./semantics.ts";
 import { validate } from "./schema.ts";
 import { collectionQuery } from "./query.ts";
@@ -76,11 +90,26 @@ const starters = [
   },
   { id: "wiki", title: "Wiki", fields: { content: "text", links: ["ref"] } },
 ];
+// Only explicit arming writes this operational index. Never scan or backfill legacy requests.
+const Reviews = knowledge.table("reviews", {
+  version: 1,
+  key: ["id"],
+  columns: { id: str(), wake: int(), batch: str(), data: str() },
+  indexes: { by_wake: ["wake", "id"], by_batch: ["batch", "id"] },
+});
+const encode = (r: Review) => ({
+  id: r.id,
+  wake: r.wake,
+  batch: r.batch ?? "",
+  data: JSON.stringify(r),
+});
+const decode = (row: { data: string }): Review => JSON.parse(row.data);
 const Store = knowledge.local("store", {
   version: 2,
   params: {},
   members: {
     ...inspection,
+    clock: method(obj({ json: str() }), str()),
     run: method(obj({ input: request, workspace: WorkspaceId }), str()),
   },
 });
@@ -104,7 +133,11 @@ export default defineFacet((host, self) => {
     },
     { admit: admitOwner, untraced: true },
   );
+  startClock(host, async (cmd, ctx) =>
+    (await ctx.get(Store, {})).clock({ json: JSON.stringify(cmd) }, ctx),
+  );
   host.serve(Store, (_, self) => {
+    const reviews = self.table(Reviews);
     const directory = makeDirectory();
     const heads = self.table(Heads),
       versions = self.table(Revisions),
@@ -112,6 +145,58 @@ export default defineFacet((host, self) => {
       schemas = self.table(Schemas),
       migrations = self.table(Migrations);
     return {
+      clock: ({ json }, ctx) =>
+        self.tx(async (tx) => {
+          const cmd: Command = JSON.parse(json),
+            now = Date.now();
+          if (cmd.op === "claim") {
+            const rows: Review[] = [];
+            for await (const row of tx.rows(
+              reviews,
+              query(Reviews)
+                .where((r) => lt(r.wake, now + 1))
+                .orderBy((r) => r.wake, "asc")
+                .orderBy((r) => r.id, "asc"),
+            )) {
+              rows.push(decode(row));
+              if (rows.length === 32) break;
+            }
+            if (!rows.length) return "null";
+            const gateKey = { id: "_gate" };
+            const gate: Gate = JSON.parse(
+              (await tx.get(reviews, gateKey))?.data ?? '{"times":[]}',
+            );
+            const batch = claim(rows, gate, now, uuidv7());
+            for (const row of rows) tx.put(reviews, encode(row));
+            if (batch)
+              tx.put(reviews, {
+                ...gateKey,
+                wake: never,
+                batch: "",
+                data: JSON.stringify(gate),
+              });
+            return JSON.stringify(batch ?? null);
+          }
+          let current = false;
+          for (const id of cmd.batch.ids) {
+            const row = await tx.get(reviews, { id });
+            if (!row || row.batch !== cmd.batch.token) continue;
+            const r = decode(row);
+            if (r.workspace !== cmd.batch.workspace || r.state !== "sending")
+              continue;
+            if (cmd.op === "check") {
+              if (
+                (await tx.get(heads, { id })) &&
+                allowedAt(now, r.zone) === now
+              )
+                current = true;
+            } else {
+              finish(r, cmd.batch.token, cmd.op, now);
+              tx.put(reviews, encode(r));
+            }
+          }
+          return JSON.stringify(current);
+        }, ctx),
       // Never enter run(): it creates starter collections on first agent use.
       page: ({ after, text, trash }, ctx) =>
         self.tx(async (tx) => {
@@ -204,8 +289,13 @@ export default defineFacet((host, self) => {
               ).fields;
             }
           }
+          const review =
+            !trash && row.revision === latest && body.semantics
+              ? await tx.get(reviews, { id })
+              : undefined;
           return JSON.stringify({
             ...row,
+            review: review ? summary(decode(review)) : undefined,
             latest,
             body,
             fields,
@@ -221,7 +311,10 @@ export default defineFacet((host, self) => {
               : catalog,
           );
         const migrating = op === "preview" || op === "migrate";
-        if (!migrating && op !== "directory" && op !== "query")
+        if (
+          !migrating &&
+          !["directory", "query", "due", "reviews", "arm", "close"].includes(op)
+        )
           await self.tx(async (tx) => {
             for (const { id, ...spec } of starters) {
               if (await tx.get(heads, { id })) continue;
@@ -238,6 +331,43 @@ export default defineFacet((host, self) => {
           }, ctx);
         return self.tx(async (tx) => {
           const fail = (error: string) => JSON.stringify({ error });
+          if (op === "reviews" || op === "due") {
+            const due = op === "due";
+            if (
+              body ||
+              revision ||
+              (due ? !/^[a-f0-9-]{36}$/.test(id) : id && !slug.test(id))
+            )
+              return fail("invalid review request");
+            const rows = due
+              ? query(Reviews)
+                  .where((r) => eq(r.batch, id))
+                  .orderBy((r) => r.id, "asc")
+              : query(Reviews)
+                  .where((r) => gt(r.id, id))
+                  .orderBy((r) => r.id, "asc");
+            const items = [];
+            const now = Date.now();
+            for await (const row of tx.rows(reviews, rows)) {
+              if (row.id === "_gate") continue;
+              const r = decode(row);
+              if (
+                due &&
+                (r.workspace !== workspace || allowedAt(now, r.zone) !== now)
+              )
+                continue;
+              const head = await tx.get(heads, { id: r.id });
+              if (!head) continue;
+              if (items.length === 20)
+                return JSON.stringify({ items, next: items.at(-1)!.id });
+              items.push({
+                ...summary(r),
+                revision: head.revision,
+                ...(workspace === r.workspace ? { token: r.batch } : {}),
+              });
+            }
+            return JSON.stringify({ items, next: null });
+          }
           if (op === "query") {
             try {
               return JSON.stringify(
@@ -437,6 +567,7 @@ export default defineFacet((host, self) => {
                       };
                   },
                   hide: ({ id, revision }, root) => {
+                    tx.delete(reviews, { id });
                     tx.delete(heads, { id });
                     tx.put(removed, { id, revision, root, at });
                   },
@@ -477,6 +608,10 @@ export default defineFacet((host, self) => {
           }
           if (!current && (await tx.get(removed, { id })))
             return fail("deleted or purged; id reserved");
+          const status = async () => {
+            const row = await tx.get(reviews, { id });
+            return row ? summary(decode(row)) : null;
+          };
           if (op === "read") {
             const row = await tx.get(versions, {
               id,
@@ -493,21 +628,45 @@ export default defineFacet((host, self) => {
               ...row,
               body: doc,
               schemaRevision: pin?.schema,
+              ...(row.revision === current ? { review: await status() } : {}),
             });
           }
-          if (op !== "save" && op !== "correct" && op !== "file")
+          const managing = op === "arm" || op === "close";
+          if (!managing && op !== "save" && op !== "correct" && op !== "file")
             return fail("unknown operation");
           // Stable id + expected revision identify one transition. A delayed
           // retry acknowledges the original write, never reapplies it.
           if (current < revision) return fail("revision conflict");
-          let value;
+          const previous = revision
+            ? (await tx.get(versions, { id, revision }))!.body
+            : undefined;
+          let value, review: Review | undefined;
           try {
+            let raw = body;
+            if (managing) {
+              if (!previous || current !== revision)
+                return fail(
+                  "revision conflict; read live review before retrying",
+                );
+              const doc = JSON.parse(previous);
+              if (doc.kind !== "record")
+                return fail("review requires an editable record");
+              if (op === "close" && body)
+                return fail("close requires an empty body");
+              const request =
+                op === "arm"
+                  ? arm(body, id, current + 1, workspace)
+                  : undefined;
+              review = request?.review;
+              raw = JSON.stringify({
+                ...doc,
+                semantics: { attention: request?.attention ?? null },
+              });
+            }
             value = await validate(
-              op,
-              body,
-              revision
-                ? (await tx.get(versions, { id, revision }))!.body
-                : undefined,
+              managing ? "save" : op,
+              raw,
+              previous,
               async (target, pin) => {
                 const live = await tx.get(heads, { id: target });
                 if (!live) return undefined;
@@ -530,6 +689,12 @@ export default defineFacet((host, self) => {
               ? JSON.stringify({ ...next, replayed: true, current })
               : fail("revision conflict");
           }
+          if (review) tx.put(reviews, encode(review));
+          else if (
+            previous &&
+            (managing || !sameAttention(JSON.parse(previous), value))
+          )
+            tx.delete(reviews, { id });
           if (value.kind === "record")
             tx.put(schemas, {
               ...next,
@@ -543,7 +708,11 @@ export default defineFacet((host, self) => {
             at: new Date().toISOString(),
           });
           tx.put(heads, next);
-          return JSON.stringify(next);
+          return JSON.stringify(
+            managing
+              ? { ...next, review: review ? summary(review) : null }
+              : next,
+          );
         }, ctx);
       },
     };
@@ -595,4 +764,11 @@ export default defineFacet((host, self) => {
 });
 function ordered(off: string[]) {
   return (["wiki", "manage"] as const).filter((k) => off.includes(k));
+}
+
+function sameAttention(a: Record<string, unknown>, b: Record<string, unknown>) {
+  type Metadata = { attention?: { at: string; reason: string } };
+  const x = (a.semantics as Metadata | undefined)?.attention;
+  const y = (b.semantics as Metadata | undefined)?.attention;
+  return x?.at === y?.at && x?.reason === y?.reason;
 }
