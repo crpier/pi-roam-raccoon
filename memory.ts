@@ -242,7 +242,7 @@ export function memory(
     if (existing.error === "not found")
       return { exists: false, upgrade: 0, notes: [] as Note[] };
     // A purpose description changes filing guidance, not the managed schema.
-    const { description, ...stored } = existing.body;
+    const { description, fieldDescriptions, ...stored } = existing.body;
     const upgrade =
       JSON.stringify(stored) === JSON.stringify(originalSchema)
         ? existing.revision
@@ -273,7 +273,7 @@ export function memory(
         notes.push(row);
       }
       if (notes.length > 32) throw Error("Personal map full");
-      if (!result.next) return { exists: true, notes, upgrade, description };
+      if (!result.next) return { exists: true, notes, upgrade, description, fieldDescriptions };
       after = result.next;
     }
     throw Error("Partial memory map");
@@ -397,7 +397,7 @@ export function memory(
           try {
             const model = api.models.getModel(ref.provider, ref.modelId);
             if (!model) return;
-            const { exists, notes, upgrade, description } = await load(ctx);
+            const { exists, notes, upgrade, description, fieldDescriptions } = await load(ctx);
             if (!valid()) return;
             const topics = notes.map((n) => ({
               id: n.id.slice(5),
@@ -450,7 +450,7 @@ export function memory(
                     op: "save",
                     id: collection,
                     revision: upgrade,
-                    body: JSON.stringify({ ...schema, description }),
+                    body: JSON.stringify({ ...schema, description, fieldDescriptions }),
                   },
                   ctx,
                 ),

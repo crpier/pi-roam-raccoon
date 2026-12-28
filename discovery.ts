@@ -1,3 +1,4 @@
+import { isEnum } from "./fields.ts";
 // Search only the latest authoritative documents. The bounded scan avoids a
 // second store and also works on wikis created before discovery existed.
 export type Filter = {
@@ -15,6 +16,7 @@ export type Document = { semantics?: Record<string, unknown> } & (
       kind: "collection";
       title: string;
       description?: string;
+      fieldDescriptions?: Record<string, string>;
       fields: { [key: string]: Shape };
     }
   | {
@@ -84,6 +86,7 @@ function strings(v: unknown): string[] {
 }
 // A plain object with an id field is not necessarily a reference.
 export function* references(shape: Shape, value: unknown): Generator<string> {
+  if (isEnum(shape)) return;
   if (typeof shape === "string") {
     if (shape === "ref") yield (value as { id: string }).id;
   } else if (Array.isArray(shape)) {

@@ -307,6 +307,12 @@ function Entry({
           <details open={!members.length}>
             <summary>Field schema · {Object.keys(body.fields).length}</summary>
             <Value value={body.fields} open={open} />
+            {body.fieldDescriptions && Object.keys(body.fieldDescriptions).length > 0 && (
+              <>
+                <h4>Field descriptions</h4>
+                <Value value={body.fieldDescriptions} open={open} />
+              </>
+            )}
           </details>
           <Related
             title={doc.removed ? "Trashed members" : "Current members"}

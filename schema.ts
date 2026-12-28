@@ -1,5 +1,6 @@
 import { applySemantics } from "./semantics.ts";
 
+import { accepts, isScalar, isEnum } from "./fields.ts";
 type Obj = Record<string, unknown>;
 const object = (v: unknown): v is Obj =>
   !!v && typeof v === "object" && !Array.isArray(v);
@@ -28,6 +29,23 @@ export async function validate(
     if (Array.isArray(s)) {
       requireValid(s.length === 1);
       shape(s[0], depth + 1);
+    } else if (isEnum(s)) {
+      const options = s.$enum;
+      requireValid(
+        depth > 0 &&
+          Object.keys(s).length === 1 &&
+          options.length >= 1 &&
+          options.length <= 64 &&
+          options.every(
+            (v) =>
+              typeof v === "string" &&
+              v.trim() === v &&
+              v.length > 0 &&
+              v.length <= 120,
+          ) &&
+          new Set(options).size === options.length,
+        "invalid $enum: use 1–64 unique nonblank strings",
+      );
     } else if (object(s)) {
       for (const [k, v] of Object.entries(s)) {
         requireValid(
@@ -36,12 +54,7 @@ export async function validate(
         );
         shape(v, depth + 1);
       }
-    } else
-      requireValid(
-        ["number", "text", "boolean", "ref"].includes(String(s)) &&
-          typeof s === "string",
-        "invalid type",
-      );
+    } else requireValid(isScalar(s), "invalid type");
   }
   let refs = 0;
   async function check(s: unknown, v: unknown, path: string): Promise<void> {
@@ -50,7 +63,7 @@ export async function validate(
     if (Array.isArray(s)) {
       requireValid(Array.isArray(v), bad);
       for (const item of v) await check(s[0], item, path + "[]");
-    } else if (object(s)) {
+    } else if (object(s) && !isEnum(s)) {
       requireValid(object(v), bad);
       for (const [k, item] of Object.entries(v)) {
         requireValid(Object.hasOwn(s, k), `unknown field ${path}.${k}`);
@@ -69,13 +82,7 @@ export async function validate(
       );
       requireValid(++refs <= 32, "too many references");
       requireValid(await lookup(v.id, v.revision), "unresolved reference");
-    } else
-      requireValid(
-        s === "number"
-          ? Number.isFinite(v)
-          : typeof v === (s === "text" ? "string" : "boolean"),
-        bad,
-      );
+    } else requireValid(isScalar(s) && accepts(s, v), bad);
   }
   const old: Obj | undefined = previous ? JSON.parse(previous) : undefined;
   if (doc.kind === "collection") {
@@ -106,6 +113,7 @@ export async function validate(
             "kind",
             "title",
             "description",
+            "fieldDescriptions",
             "semantics",
             "fields",
             "mutation",
@@ -115,6 +123,28 @@ export async function validate(
     );
     applySemantics(doc, old, false);
     shape(doc.fields);
+    // Keep field guidance on full saves by older clients. Explicit maps replace.
+    if (
+      doc.fieldDescriptions === undefined &&
+      old?.fieldDescriptions !== undefined
+    )
+      doc.fieldDescriptions = old.fieldDescriptions;
+    if (doc.fieldDescriptions !== undefined) {
+      requireValid(
+        object(doc.fieldDescriptions),
+        "expected fieldDescriptions map",
+      );
+      for (const [field, note] of Object.entries(doc.fieldDescriptions)) {
+        requireValid(
+          Object.hasOwn(doc.fields, field),
+          "fieldDescriptions must name current top-level fields",
+        );
+        requireValid(
+          typeof note === "string" && note.trim() && note.length <= 300,
+          "field description must be nonblank text up to 300 characters",
+        );
+      }
+    }
     // All fields are optional. Adding fields is safe, removing or retyping
     // existing ones would require validating/migrating the entire collection.
     if (old) {
@@ -195,11 +225,17 @@ export async function validate(
     applySemantics(doc, old, (c.mutation ?? "editable") === "editable");
     await check(c.fields, doc.values, "values");
   }
-  requireValid(JSON.stringify(doc).length <= 8000, "stored body exceeds 8000 characters");
+  requireValid(
+    JSON.stringify(doc).length <= 8000,
+    "stored body exceeds 8000 characters",
+  );
   return doc;
 }
 
 function extendsShape(old: unknown, next: unknown): boolean {
+  if (isEnum(old))
+    return isEnum(next) && old.$enum.every((v, i) => next.$enum[i] === v);
+  if (isEnum(next)) return false;
   if (Array.isArray(old))
     return Array.isArray(next) && extendsShape(old[0], next[0]);
   if (object(old))

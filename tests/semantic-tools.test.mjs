@@ -53,8 +53,13 @@ test("wiki exposes the catalog and revisioned metadata through owner tools", asy
       revision,
       body: value ? JSON.stringify(value) : "",
     };
+    return invoke("wiki", input);
+  }
+  async function invoke(name, input) {
     const code =
-      "return JSON.parse((await tools.raccoon__knowledge__tools__wiki(" +
+      "return JSON.parse((await tools.raccoon__knowledge__tools__" +
+      name +
+      "(" +
       JSON.stringify(input) +
       ")).data)";
     h.respond([
@@ -84,11 +89,44 @@ test("wiki exposes the catalog and revisioned metadata through owner tools", asy
     /conflict/,
   );
   assert.match(await wiki("read", "trial"), /Synthetic review/);
+  const review = {
+    collection: "wiki",
+    where: [{ field: "$attentionAt", op: "set" }],
+  };
+  assert.match(await invoke("query", review), /"matched":1/);
+  assert.match(JSON.stringify([...h.sections()]), /proactively suggest/);
+  assert.match(
+    await wiki("save", "actions", 0, {
+      kind: "collection",
+      title: "Actions",
+      fields: { due: "date", status: { $enum: ["pending", "done"] } },
+      fieldDescriptions: { due: "Local day" },
+    }),
+    /"revision":1/,
+  );
+  assert.match(
+    await wiki("save", "task", 0, {
+      ...doc,
+      collection: "actions",
+      values: { due: "2030-01-01", status: "pending" },
+    }),
+    /"revision":1/,
+  );
+  assert.match(
+    await invoke("query", {
+      collection: "actions",
+      where: [{ field: "due", op: "lt", value: "2030-01-02" }],
+      groupBy: ["status"],
+      aggregate: [{ op: "count", as: "n" }],
+    }),
+    /"n":1/,
+  );
   assert.match(
     await wiki("save", "trial", 2, { ...doc, semantics: { attention: null } }),
     /"revision":\d/,
   );
   assert.doesNotMatch(await wiki("read", "trial"), /Synthetic review/);
+  assert.match(await invoke("query", review), /"matched":0/);
   const client = await server.client(principal, ctx);
   await client.root(async (c) => {
     const api = await c.get(Inspector, {});
@@ -106,6 +144,7 @@ test("wiki exposes the catalog and revisioned metadata through owner tools", asy
   );
   assert.match(await wiki("semantics"), /owner-only|forbidden/i);
   assert.match(await wiki("read", "trial", 2), /owner-only|forbidden/i);
+  assert.match(await invoke("query", review), /owner-only|forbidden/i);
   await h.close(ctx);
   const local = await testHarness(server, { plugins: [root] }, ctx);
   const disabled = await server.host.root(

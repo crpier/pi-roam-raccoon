@@ -35,6 +35,8 @@ If you run more than one Pi, select the intended instance first. Keep the checko
 
 Open **Knowledge** in the app switcher to inspect collections, notes, sources, revisions and trash without another model call. No custom chat interface. More detail: [Knowledge and learning](KNOWLEDGE.md) · [Automation semantics](automations/README.md).
 
+Ask [structured questions](KNOWLEDGE.md#querying-a-collection) like “Which subscriptions renew next month, earliest first?” or “How much did I spend by category?” Knowledge filters, sorts and aggregates records before returning results to the model.
+
 You can also ask to [restructure editable collections](KNOWLEDGE.md#collection-migrations): “Preview changing my bucket list’s Jellyfin flag into a list of platforms.” Back up first. Older versions do not understand historical schemas after a migration.
 
 ## What enabling it means
