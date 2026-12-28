@@ -57,3 +57,7 @@ The stable plugin ID remains `raccoon.knowledge` so the wiki, inspector and pers
 ## License
 
 [MIT](LICENSE).
+
+## Independent initiative
+
+[Heartbeat](KNOWLEDGE.md#autonomous-heartbeat-0120) gives Raccoon time to investigate, maintain knowledge and evaluate how it helps, even without a reminder. Ask it to prepare the heartbeat in an owner-only session and confirm the destination, recurring usage and retention in **Knowledge → Activity**. That is also where you inspect reports and pause or resume.

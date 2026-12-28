@@ -420,3 +420,151 @@ test("scripted owner sessions: missed with reason vs unconfirmed, atomic replan,
     await h.close(ctx);
   }
 });
+
+import { Activity } from "../contract.ts";
+test("owner Activity controls, agent proposal, restart and cross-session pause", async (t) => {
+  const box = await setup(t);
+  const { h, wiki } = await harness(box.server);
+  const call = async (principal, op = "view", revision = 0) => {
+    const client = await box.server.client(principal, ctx);
+    return client.root(
+      async (c) =>
+        JSON.parse(
+          await (await c.get(Activity, {})).control({ op, revision }, c),
+        ),
+      ctx,
+    );
+  };
+  await assert.rejects(
+    call(await person(box.server, { name: "Visitor" }, ctx)),
+  );
+  const me = await owner(box.server, ctx);
+  try {
+    assert.equal((await call(me)).active, false);
+    assert.equal(
+      read(
+        await wiki("heartbeat", "", 0, {
+          op: "prepare",
+          zone: "Europe/Bucharest",
+        }),
+      ).active,
+      false,
+    );
+    const v = await call(me);
+    assert.equal(v.proposal.workspace, h.workspace);
+    assert.ok((await call(me, "activate", 0)).error);
+    assert.equal((await call(me, "activate", v.revision)).active, true);
+  } finally {
+    await h.close(ctx);
+  }
+  box.server = await box.server.restart(ctx);
+  const other = await harness(box.server);
+  try {
+    assert.equal((await call(me)).target.workspace, h.workspace);
+    assert.equal(
+      read(await other.wiki("heartbeat", "", 0, { op: "pause" })).active,
+      false,
+    );
+    assert.equal((await call(me)).active, false);
+  } finally {
+    await other.h.close(ctx);
+  }
+});
+
+import { DatabaseSync } from "node:sqlite";
+for (const denied of ["", "shared", "local opt-out"])
+  test(
+    "native heartbeat after restart: " + (denied || "inherited owner dispatch"),
+    async (t) => {
+      const box = await setup(t);
+      const { h, wiki } = await harness(box.server);
+      const server = box.server;
+      const me = await owner(box.server, ctx);
+      const call = async (op, revision = 0) => {
+        const client = await box.server.client(me, ctx);
+        return client.root(
+          async (c) =>
+            JSON.parse(
+              await (await c.get(Activity, {})).control({ op, revision }, c),
+            ),
+          ctx,
+        );
+      };
+      try {
+        await wiki("heartbeat", "", 0, { op: "prepare", zone: request().zone });
+        assert.equal((await call("activate", 1)).active, true);
+        if (denied) {
+          if (denied === "shared")
+            await person(
+              server,
+              { name: "Viewer", in: [h.workspace], role: "viewer" },
+              ctx,
+            );
+          else {
+            const principal = await owner(server, ctx);
+            const thing = await server.host.root(
+              async (c) =>
+                (
+                  await (
+                    await c.get(Workspace, { workspace: h.workspace })
+                  ).makeThing(
+                    {
+                      name: "Off",
+                      kind: Knowledge.name,
+                      input: { disabled: ["wiki", "manage"] },
+                    },
+                    c,
+                  )
+                ).thing,
+              ctx,
+              { principal },
+            );
+            await h.held(thing, (v) => v.granted.has("use"), ctx);
+          }
+        }
+      } finally {
+        await h.close(ctx);
+      }
+      // Advance only this disposable server's heartbeat, not the SDK process clock.
+      const db = new DatabaseSync(box.server.dataDir + "/server/store.sqlite", {
+        open: true,
+        readOnly: false,
+      });
+      try {
+        assert.equal(
+          db
+            .prepare(
+              "UPDATE \"raccoon.knowledge.store:raccoon.knowledge.heartbeat\" SET data=json_set(data,'$.due',?)",
+            )
+            .run(Date.now() - 1000).changes,
+          1,
+        );
+      } finally {
+        db.close();
+      }
+      box.server = await box.server.restart(ctx);
+      const client = await box.server.client(me, ctx);
+      const feed = await until(
+        () =>
+          client.root(
+            async (c) =>
+              JSON.parse(
+                await (
+                  await c.get(Activity, {})
+                ).control({ op: "view", revision: 0 }, c),
+              ),
+            ctx,
+          ),
+        (v) => v.entries[0]?.state === (denied ? "blocked" : "submitted"),
+      );
+      assert.equal(feed.entries.length, 1);
+      assert.equal(feed.entries[0].workspace, h.workspace);
+      if (denied) {
+        assert.equal(feed.active, false);
+        assert.equal(feed.due, undefined);
+        return;
+      }
+      assert.ok(feed.due > Date.now());
+      assert.equal((await call("pause", feed.revision)).active, false);
+    },
+  );

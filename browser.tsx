@@ -295,11 +295,18 @@ function Entry({
         <section>
           <h3>Semantic attributes</h3>
           {doc.review ? (
-            <p>Review: {doc.review.state} · {doc.review.submissions} submitted
+            <p>
+              Review: {doc.review.state} · {doc.review.submissions} submitted
               {doc.review.next ? " · next check " + doc.review.next : ""}
               {doc.review.issue ? " · " + doc.review.issue : ""}
             </p>
-          ) : <p>{n === latest && !doc.removed ? "Not armed" : "Historical metadata"}</p>}
+          ) : (
+            <p>
+              {n === latest && !doc.removed
+                ? "Not armed"
+                : "Historical metadata"}
+            </p>
+          )}
           <Value value={body.semantics} open={open} />
         </section>
       )}
@@ -312,12 +319,13 @@ function Entry({
           <details open={!members.length}>
             <summary>Field schema · {Object.keys(body.fields).length}</summary>
             <Value value={body.fields} open={open} />
-            {body.fieldDescriptions && Object.keys(body.fieldDescriptions).length > 0 && (
-              <>
-                <h4>Field descriptions</h4>
-                <Value value={body.fieldDescriptions} open={open} />
-              </>
-            )}
+            {body.fieldDescriptions &&
+              Object.keys(body.fieldDescriptions).length > 0 && (
+                <>
+                  <h4>Field descriptions</h4>
+                  <Value value={body.fieldDescriptions} open={open} />
+                </>
+              )}
           </details>
           <Related
             title={doc.removed ? "Trashed members" : "Current members"}
@@ -362,12 +370,23 @@ export function Browser() {
   return <Owner key={me.person} />;
 }
 function Owner() {
+  const [activity, toggle] = useState(false);
   const state = useHeld(Inspector, {}, [] as const);
   if (state.kind === "loading") return null;
   if (state.kind !== "ready") return <NotAvailable />;
-  return <Library held={state.held} />;
+  return activity ? (
+    <ActivityView back={() => toggle(false)} />
+  ) : (
+    <Library held={state.held} activity={() => toggle(true)} />
+  );
 }
-function Library({ held }: { held: Held<typeof Inspector, readonly []> }) {
+function Library({
+  held,
+  activity,
+}: {
+  activity: () => void;
+  held: Held<typeof Inspector, readonly []>;
+}) {
   const api = held.plain;
   const { overlap } = useAction(held);
   const [tab, setTab] = useState<Tab>("Collections"),
@@ -476,6 +495,9 @@ function Library({ held }: { held: Held<typeof Inspector, readonly []> }) {
       <div className={styles.top}>
         <h1>Knowledge</h1>
         <small>Read only</small>
+        <button data-activity="" onClick={activity}>
+          Activity
+        </button>
         <button onClick={() => refresh(version + 1)}>Refresh</button>
       </div>
       <div className={styles.split}>
@@ -639,6 +661,184 @@ function Library({ held }: { held: Held<typeof Inspector, readonly []> }) {
             </div>
           )}
         </main>
+      </div>
+    </div>
+  );
+}
+
+import { Activity } from "./contract.ts";
+import type { Pulse } from "./heartbeat.ts";
+
+function ActivityView({ back }: { back: () => void }) {
+  const state = useHeld(Activity, {}, [] as const);
+  if (state.kind === "ready") return <Feed held={state.held} back={back} />;
+  return (
+    <div>
+      <button onClick={back}>← Knowledge</button>
+      {state.kind === "loading" ? "Loading…" : "Owner only"}
+    </div>
+  );
+}
+
+function Feed({
+  held,
+  back,
+}: {
+  held: Held<typeof Activity, readonly []>;
+  back: () => void;
+}) {
+  const api = held.plain;
+  const { overlap } = useAction(held);
+  const [p, set] = useState<Omit<Pulse, "pending">>();
+  const [error, warn] = useState("");
+  const [busy, lock] = useState(false);
+  const [version, refresh] = useState(0);
+  useEffect(() => {
+    let live = true;
+    void overlap((ctx) => api.control({ op: "view", revision: 0 }, ctx)).then(
+      (r) => {
+        if (!live) return;
+        if (r.kind === "done") {
+          set(JSON.parse(r.value));
+          warn("");
+        } else warn("Could not load activity. Refresh to retry.");
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [version, api, overlap]);
+  async function act(op: string) {
+    if (!p || busy) return;
+    lock(true);
+    try {
+      const r = await overlap((ctx) =>
+        api.control({ op, revision: p.revision }, ctx),
+      );
+      if (r.kind !== "done") throw Error();
+      const data = JSON.parse(r.value);
+      if (data.error) warn(data.error);
+      else {
+        set(data);
+        warn("");
+      }
+    } catch {
+      warn("Could not confirm the change. Refresh before retrying.");
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <div className={styles.shell} data-knowledge="">
+      <div className={styles.top}>
+        <h1>Activity</h1>
+        <button onClick={back}>← Knowledge</button>
+      </div>
+      <div className={styles.feed}>
+        <section>
+          <div className={styles.bar}>
+            <h2>Heartbeat</h2>
+            <button disabled={busy} onClick={() => refresh(version + 1)}>
+              Refresh
+            </button>
+          </div>
+          {error && <p role="alert">{error}</p>}
+          {p ? (
+            <>
+              <p>
+                <strong>{p.active ? "On" : p.target ? "Paused" : "Off"}</strong>
+                {p.due
+                  ? " · Next review " + date(p.due) + " (device time)"
+                  : ""}
+              </p>
+              {p.problem && <p>{p.problem}</p>}
+              {p.target && (
+                <p>
+                  Destination:{" "}
+                  <Source id={p.target.workspace}>{p.target.workspace}</Source>{" "}
+                  · {p.target.zone}
+                </p>
+              )}
+              {p.proposal && (
+                <p>
+                  Proposed session:{" "}
+                  <Source id={p.proposal.workspace}>
+                    {p.proposal.workspace}
+                  </Source>{" "}
+                  · {p.proposal.zone}
+                </p>
+              )}
+              {!p.target && !p.proposal && (
+                <p>
+                  In an owner-only session, ask Raccoon to prepare its heartbeat
+                  with your time zone. Return here to review and start it.
+                </p>
+              )}
+              <p>
+                Every two hours, 08:00–20:00 in the selected zone. Up to seven
+                scheduled model turns daily, even when quiet. Usage may incur
+                charges.
+              </p>
+              <p>
+                Raccoon can investigate, maintain knowledge, assess its own help
+                and contact you in that session. Use a dedicated session with
+                only the tools and sources you want it to use.
+              </p>
+              <small>
+                Latest 49 runs retained here, including short agent reports.
+                Session history is separate. Pausing cannot recall queued turns
+                or stop other reminders.
+              </small>
+              <div className={styles.bar}>
+                {p.active ? (
+                  <button disabled={busy} onClick={() => act("pause")}>
+                    Pause heartbeat
+                  </button>
+                ) : p.proposal ? (
+                  <>
+                    <button disabled={busy} onClick={() => act("activate")}>
+                      Start in proposed session
+                    </button>
+                    <button disabled={busy} onClick={() => act("dismiss")}>
+                      Dismiss
+                    </button>
+                  </>
+                ) : (
+                  p.target && (
+                    <button disabled={busy} onClick={() => act("resume")}>
+                      Resume heartbeat
+                    </button>
+                  )
+                )}
+              </div>
+              <h3>Recent runs</h3>
+              {!p.entries.length && <p>No runs yet.</p>}
+              {p.entries.map((e) => (
+                <article key={e.at}>
+                  <small>
+                    {date(e.at)} ·{" "}
+                    {e.state === "reported"
+                      ? e.intent === "contact"
+                        ? "Contact intended"
+                        : "Quiet report"
+                      : {
+                          sending: "Sending",
+                          submitted: "Submitted · no report yet",
+                          unreported: "No report",
+                          cancelled: "Tracking stopped",
+                          blocked: "Access blocked",
+                          uncertain: "Delivery uncertain",
+                        }[e.state]}
+                  </small>
+                  {e.summary && <p>{e.summary}</p>}
+                  {e.next && <p>Next: {e.next}</p>}
+                </article>
+              ))}
+            </>
+          ) : (
+            !error && "Loading…"
+          )}
+        </section>
       </div>
     </div>
   );

@@ -67,3 +67,14 @@ export const Inspector = knowledge.remote("inspector", {
   state: {},
   methods: inspection,
 });
+
+// Separate from read-only record inspection. Only the owner UI may activate.
+export const pulseControl = method(obj({ op: str(), revision: int() }), str());
+export const Activity = knowledge.remote("activity", {
+  version: 1,
+  params: {},
+  hostAddress: () => Server(),
+  admission: obj({}),
+  state: {},
+  methods: { control: pulseControl },
+});

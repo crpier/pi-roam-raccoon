@@ -306,3 +306,28 @@
 .shell [data-json="literal"] {
   color: light-dark(#8238a0, #dda6ff);
 }
+.feed {
+  overflow: auto;
+  padding: 18px;
+}
+.feed section {
+  max-width: 680px;
+  margin: 0 auto;
+}
+.feed section > * + * {
+  margin-top: 12px;
+}
+.feed small {
+  display: block;
+}
+.feed article {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.feed button {
+  background: var(--soft);
+  color: var(--accent);
+}
+.top button + button {
+  margin-left: 0;
+}

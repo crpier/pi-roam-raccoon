@@ -1,3 +1,11 @@
+import { Activity, pulseControl } from "./contract.ts";
+import {
+  type Pulse,
+  emptyPulse,
+  tickPulse,
+  control,
+  agentPulse,
+} from "./heartbeat.ts";
 import { planMigration } from "./migration.ts";
 import { installAutomations } from "./automations/server.ts";
 import {
@@ -105,11 +113,21 @@ const encode = (r: Review) => ({
   data: JSON.stringify(r),
 });
 const decode = (row: { data: string }): Review => JSON.parse(row.data);
+const Pulses = knowledge.table("heartbeat", {
+  version: 1,
+  key: ["id"],
+  columns: { id: str(), data: str() },
+});
+const keyPulse = { id: "owner" };
+const loadPulse = (row?: { data: string } | null): Pulse =>
+  row ? JSON.parse(row.data) : emptyPulse();
+const savePulse = (p: Pulse) => ({ ...keyPulse, data: JSON.stringify(p) });
 const Store = knowledge.local("store", {
-  version: 2,
+  version: 3,
   params: {},
   members: {
     ...inspection,
+    pulse: pulseControl,
     clock: method(obj({ json: str() }), str()),
     run: method(obj({ input: request, workspace: WorkspaceId }), str()),
   },
@@ -134,11 +152,21 @@ export default defineFacet((host, self) => {
     },
     { admit: admitOwner, untraced: true },
   );
+  host.serve(
+    Activity,
+    (_, principal, _admission, self) => {
+      if (principal.kind !== "person") throw forbidden("Owner only");
+      const db = self.get(Store, {});
+      return { control: (input, ctx) => db.pulse(input, ctx) };
+    },
+    { admit: admitOwner, untraced: true },
+  );
   startClock(host, async (cmd, ctx) =>
     (await ctx.get(Store, {})).clock({ json: JSON.stringify(cmd) }, ctx),
   );
   host.serve(Store, (_, self) => {
-    const reviews = self.table(Reviews);
+    const reviews = self.table(Reviews),
+      pulses = self.table(Pulses);
     const directory = makeDirectory();
     const heads = self.table(Heads),
       versions = self.table(Revisions),
@@ -146,10 +174,35 @@ export default defineFacet((host, self) => {
       schemas = self.table(Schemas),
       migrations = self.table(Migrations);
     return {
+      pulse: ({ op, revision }, ctx) =>
+        self.tx(async (tx) => {
+          const p = loadPulse(await tx.get(pulses, keyPulse)),
+            before = p.revision;
+          const result = control(p, op, revision, Date.now());
+          if (before !== p.revision) tx.put(pulses, savePulse(p));
+          return JSON.stringify(result);
+        }, ctx),
       clock: ({ json }, ctx) =>
         self.tx(async (tx) => {
           const cmd: Command = JSON.parse(json),
             now = Date.now();
+          if (cmd.op === "claim" || cmd.batch.heartbeat) {
+            const p = loadPulse(await tx.get(pulses, keyPulse)),
+              before = p.revision;
+            if (
+              p.active &&
+              (cmd.op !== "claim" ||
+                now >= p.due! ||
+                (p.pending &&
+                  p.entries[0]?.state === "sending" &&
+                  now >= p.pending.retry))
+            ) {
+              const result = tickPulse(p, cmd, now, uuidv7);
+              if (before !== p.revision) tx.put(pulses, savePulse(p));
+              if (result || cmd.op !== "claim") return JSON.stringify(result);
+            }
+            if (cmd.op !== "claim") return "false";
+          }
           if (cmd.op === "claim") {
             const rows: Review[] = [];
             for await (const row of tx.rows(
@@ -305,6 +358,19 @@ export default defineFacet((host, self) => {
           });
         }, ctx),
       run: async ({ input: { op, id, revision, body }, workspace }, ctx) => {
+        if (op === "heartbeat") {
+          if (id || revision || body.length > 4096)
+            return JSON.stringify({
+              error: "Expected empty id, revision 0 and short JSON body",
+            });
+          return self.tx(async (tx) => {
+            const p = loadPulse(await tx.get(pulses, keyPulse)),
+              before = p.revision;
+            const result = agentPulse(p, workspace, body, Date.now());
+            if (p.revision !== before) tx.put(pulses, savePulse(p));
+            return JSON.stringify(result);
+          }, ctx);
+        }
         if (op === "accountability")
           return JSON.stringify(
             id || revision || body

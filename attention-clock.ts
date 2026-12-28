@@ -13,11 +13,16 @@ import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
 import { Knowledge, knowledge } from "./contract.ts";
 import { ownerOnly } from "./access.ts";
+import { heartbeatPrompt } from "./heartbeat.ts";
 import type { Batch } from "./attention.ts";
 
 type Context = Ctx<PiRoamPrincipal>;
 export type Command =
-  { op: "claim" } | { op: "check" | "submitted" | "blocked"; batch: Batch };
+  | { op: "claim" }
+  | {
+      op: "check" | "submitted" | "blocked";
+      batch: Batch & { heartbeat?: boolean };
+    };
 
 async function enabled(workspace: WorkspaceId, ctx: Context) {
   if (!(await ownerOnly(workspace, ctx))) return false;
@@ -67,9 +72,8 @@ export function startClock(
               : timeout;
             await runtime.value.host.root(
               async (ctx) => {
-                const batch: Batch | null = JSON.parse(
-                  await run({ op: "claim" }, ctx),
-                );
+                const batch: (Batch & { heartbeat?: boolean }) | null =
+                  JSON.parse(await run({ op: "claim" }, ctx));
                 if (!batch) return;
                 const { workspace, token } = batch;
                 if (!(await enabled(workspace, ctx))) {
@@ -87,14 +91,19 @@ export function startClock(
                 await control.send(
                   {
                     conversation: ROOT_MAIN,
-                    requestId: "attention:" + token,
+                    requestId:
+                      (batch.heartbeat ? "heartbeat:" : "attention:") + token,
                     whenBusy: "followUp",
                     author: {
                       kind: "plugin",
                       plugin: knowledge.name,
-                      name: "Raccoon review",
+                      name: batch.heartbeat
+                        ? "Raccoon heartbeat"
+                        : "Raccoon review",
                     },
-                    text: reviewPrompt(token),
+                    text: batch.heartbeat
+                      ? heartbeatPrompt(token)
+                      : reviewPrompt(token),
                   },
                   ctx,
                 );
