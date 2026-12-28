@@ -43,10 +43,12 @@ For agreed follow-through, ask Raccoon to [arm a record review](KNOWLEDGE.md#pro
 
 For [accountability](KNOWLEDGE.md#agreed-follow-through-0110), agree on a deadline and check-ins. Raccoon can track each action and its history in ordinary collections, revisit unanswered questions without assuming failure, and stop when you report completion from another owner-only session.
 
+[Heartbeat](KNOWLEDGE.md#autonomous-heartbeat-0120) gives Raccoon time to investigate, maintain knowledge and evaluate how it helps, even without a reminder. Ask it to prepare the heartbeat in an owner-only session and confirm the destination, recurring usage and retention in **Knowledge → Activity**. That is also where you inspect reports and pause or resume.
+
 ## What enabling it means
 
-1. Features default on in owner-only sessions, regardless of the Private flag. Use local overrides to opt out. Recall and Dreaming require Knowledge but can be switched independently. Disabling recall does not erase notes or block ordinary wiki reads.
-2. Dreaming can send new human text, limited question context and existing notes to the selected model, with additional cost. No historic chat import. Notes and tentative patterns can be wrong. Check their evidence before relying on them.
+1. Knowledge, recall and Dreaming default on in owner-only sessions, regardless of the Private flag. Heartbeat requires explicit activation. Use local overrides to opt out. Recall and Dreaming require Knowledge but can be switched independently. Disabling recall does not erase notes or block ordinary wiki reads.
+2. Dreaming can send new human text, limited question context and existing notes to the selected model, with additional cost. With [Pi Voice](https://github.com/crpier/pi-roam-plugins/tree/main/voice) saving transcripts, this can include recent complete caller captions after the next eligible answer. No call archive or historic chat import. Notes and tentative patterns can be wrong. Check their evidence before relying on them.
 3. Scheduling is independent of Knowledge. Jobs activate immediately and may run repeatedly, using the session's model and available tools. There is no separate approval queue or spending limit. Ask to inspect, pause or cancel jobs in their original conversation before switching off management. Never assume a submitted run completed a real-world action.
 4. Intended for a trusted, single-owner Pi. Session checks are not isolation from shell access. Sharing old conversations may expose earlier results. Keep credentials out of the wiki. Back up your Pi before changing installations.
 
@@ -57,7 +59,3 @@ The stable plugin ID remains `raccoon.knowledge` so the wiki, inspector and pers
 ## License
 
 [MIT](LICENSE).
-
-## Independent initiative
-
-[Heartbeat](KNOWLEDGE.md#autonomous-heartbeat-0120) gives Raccoon time to investigate, maintain knowledge and evaluate how it helps, even without a reminder. Ask it to prepare the heartbeat in an owner-only session and confirm the destination, recurring usage and retention in **Knowledge → Activity**. That is also where you inspect reports and pause or resume.

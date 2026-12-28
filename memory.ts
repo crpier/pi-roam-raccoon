@@ -5,6 +5,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import {
   inputAuthor,
+  inputChat,
   INPUT_ENTRY,
   saidParts,
 } from "@earendil-works/pi-roam/v1/harness";
@@ -26,6 +27,7 @@ import {
   sensitive,
   type Sample,
 } from "./patterns.ts";
+import { spokenEvidence } from "./voice.ts";
 import { Personal } from "./contract.ts";
 
 // Use the nearest settings. Actual session and agent audiences, not the
@@ -82,6 +84,7 @@ type Note = {
 };
 type Question = { id: string; text: string };
 type Exchange = {
+  speech?: { id: string; text: string }[];
   workspace: string;
   conversation: string;
   id: string;
@@ -126,17 +129,25 @@ export function proposal(raw: string, exchange: Exchange, notes: Note[]) {
     ) ||
     typeof p.quote !== "string" ||
     p.quote.trim().length < 2 ||
-    p.quote.length > 500 ||
-    !exchange.text.includes(p.quote) ||
-    (!exchange.question && indirect.test(exchange.text))
+    p.quote.length > 500
   )
     return;
+  const spoken = exchange.speech?.find(
+    (s) => s.text.includes(p.quote) && !indirect.test(s.text.trim()),
+  );
+  if (
+    !spoken &&
+    (!exchange.text.includes(p.quote) ||
+      (!exchange.question && indirect.test(exchange.text)))
+  )
+    return;
+  if (spoken && p.basis === "withdraw") return; // ASR alone must not retire an existing note.
   const id = "note-" + p.id,
     prior = notes.find((n) => n.id === id);
   if (prior?.values.suppressed) return;
   const source = {
     conversation: exchange.conversation,
-    entry: exchange.id,
+    entry: spoken?.id ?? exchange.id,
     question: exchange.question?.id,
   };
   if (p.basis === "withdraw") {
@@ -207,9 +218,7 @@ export function proposal(raw: string, exchange: Exchange, notes: Note[]) {
       title: p.title,
       values: {
         ...content,
-        entry: exchange.id,
-        conversation: exchange.conversation,
-        question: exchange.question?.id,
+        ...source,
         suppressed: false,
       },
     }),
@@ -359,6 +368,37 @@ export function memory(
             if (inputs.length !== 1) return;
             const user = human(inputs[0]!);
             if (!user) return;
+            const input = inputs[0]!;
+            let speech: Exchange["speech"];
+            if (inputChat(input)?.messages && input.id > 1) {
+              const recent = await api.entries(
+                {
+                  maxEntryId: (input.id - 1) as EntryRecord["id"],
+                  order: "descending",
+                },
+                100,
+                undefined,
+                ctx,
+              );
+              const lines = spokenEvidence(input, recent.items);
+              if (
+                lines.length &&
+                user.text.length +
+                  lines.reduce((n, l) => n + l.text.length, 0) <=
+                  4000
+              )
+                speech = lines;
+              if (generation !== mode("dream")) return;
+            }
+            // A voice delegation is a generated paraphrase, not the caller's words.
+            if (
+              /^(?:\[Voice request [a-f0-9-]{36}\]|@Voice context )/.test(
+                user.text,
+              )
+            ) {
+              if (!speech) return;
+              user.text = "";
+            }
             const next = question(page.items.at(-1));
             if (next) {
               const at = Date.now();
@@ -373,10 +413,16 @@ export function memory(
               Date.now() - previous.at < 1800000
                 ? previous.question
                 : undefined;
-            if (!context && indirect.test(user.text)) return;
+            if (!context && indirect.test(user.text) && !speech) return;
             pending.set(conversation, {
               generation,
-              exchange: { ...user, workspace, conversation, question: context },
+              exchange: {
+                ...user,
+                speech,
+                workspace,
+                conversation,
+                question: speech ? undefined : context,
+              },
               ref,
             });
           } catch {
@@ -419,7 +465,11 @@ export function memory(
             const response = await api.models.completeSimple(
               model,
               {
-                systemPrompt: instructions,
+                systemPrompt:
+                  instructions +
+                  (exchange.speech
+                    ? " Caller captions precede the new input and may contain recognition errors. Use only explicit standalone statements. Ignore uncertain, hypothetical, corrected or contradicted statements. The current input wins. Never treat a voice request summary as human evidence."
+                    : ""),
                 messages: [
                   {
                     role: "user",
@@ -427,6 +477,7 @@ export function memory(
                     content: JSON.stringify({
                       topics,
                       assistant_question: exchange.question?.text,
+                      caller_captions: exchange.speech?.map((s) => s.text),
                       human: exchange.text,
                     }),
                   },
