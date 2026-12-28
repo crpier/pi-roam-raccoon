@@ -1,11 +1,3 @@
-import { Activity, pulseControl } from "./contract.ts";
-import {
-  type Pulse,
-  emptyPulse,
-  tickPulse,
-  control,
-  agentPulse,
-} from "./heartbeat.ts";
 import { planMigration } from "./migration.ts";
 import { installAutomations } from "./automations/server.ts";
 import {
@@ -23,6 +15,15 @@ import {
   WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { admitOwner, thingServer } from "@earendil-works/pi-roam/v1/server";
+
+import { Activity, pulseControl } from "./contract.ts";
+import {
+  type Pulse,
+  emptyPulse,
+  tickPulse,
+  control,
+  agentPulse,
+} from "./heartbeat.ts";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { makeDirectory } from "./directory.ts";
 import { slug, summarize } from "./inspect.ts";

@@ -568,3 +568,37 @@ for (const denied of ["", "shared", "local opt-out"])
       assert.equal((await call("pause", feed.revision)).active, false);
     },
   );
+
+import { openPage, PHONE } from "@earendil-works/pi-roam/v1/testing";
+test(
+  "owner can start and pause the proposed heartbeat from Activity",
+  { skip: !process.env.CHROMIUM_BIN },
+  async () => {
+    const page = await openPage(
+      { plugins: [root, TEST_MODEL_PROVIDER], as: owner, viewport: PHONE },
+      ctx,
+    );
+    try {
+      const { h, wiki } = await harness(page.server);
+      try {
+        await wiki("heartbeat", "", 0, {
+          op: "prepare",
+          zone: "Europe/Bucharest",
+        });
+      } finally {
+        await h.close(ctx);
+      }
+      const b = page.browser;
+      await page.open("/?app=raccoon.knowledge.app");
+      await b.settled("[data-activity]");
+      await b.click("[data-activity]");
+      for (const op of ["activate", "pause", "resume"]) {
+        const selector = '[data-beat="' + op + '"]';
+        await b.settled(selector);
+        if (op !== "resume") await b.click(selector);
+      }
+    } finally {
+      await page.close(ctx);
+    }
+  },
+);

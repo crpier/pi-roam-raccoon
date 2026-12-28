@@ -791,21 +791,37 @@ function Feed({
               </small>
               <div className={styles.bar}>
                 {p.active ? (
-                  <button disabled={busy} onClick={() => act("pause")}>
+                  <button
+                    disabled={busy}
+                    data-beat="pause"
+                    onClick={() => act("pause")}
+                  >
                     Pause heartbeat
                   </button>
                 ) : p.proposal ? (
                   <>
-                    <button disabled={busy} onClick={() => act("activate")}>
+                    <button
+                      disabled={busy}
+                      data-beat="activate"
+                      onClick={() => act("activate")}
+                    >
                       Start in proposed session
                     </button>
-                    <button disabled={busy} onClick={() => act("dismiss")}>
+                    <button
+                      disabled={busy}
+                      data-beat="dismiss"
+                      onClick={() => act("dismiss")}
+                    >
                       Dismiss
                     </button>
                   </>
                 ) : (
                   p.target && (
-                    <button disabled={busy} onClick={() => act("resume")}>
+                    <button
+                      disabled={busy}
+                      data-beat="resume"
+                      onClick={() => act("resume")}
+                    >
                       Resume heartbeat
                     </button>
                   )
