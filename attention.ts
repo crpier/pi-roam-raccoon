@@ -3,6 +3,7 @@ import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
 const minute = 60_000;
 export const never = Number.MAX_SAFE_INTEGER;
 export type Review = {
+  workflow?: "follow";
   id: string;
   workspace: WorkspaceId;
   zone: string;

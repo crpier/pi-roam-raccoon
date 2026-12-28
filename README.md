@@ -41,6 +41,8 @@ You can also ask to [restructure editable collections](KNOWLEDGE.md#collection-m
 
 For agreed follow-through, ask Raccoon to [arm a record review](KNOWLEDGE.md#proactive-record-reviews-0100). Review turns can use the configured model even when you are away. A timestamp by itself is not a schedule.
 
+For [accountability](KNOWLEDGE.md#agreed-follow-through-0110), agree on a deadline and check-ins. Raccoon can track each action and its history in ordinary collections, revisit unanswered questions without assuming failure, and stop when you report completion from another owner-only session.
+
 ## What enabling it means
 
 1. Features default on in owner-only sessions, regardless of the Private flag. Use local overrides to opt out. Recall and Dreaming require Knowledge but can be switched independently. Disabling recall does not erase notes or block ordinary wiki reads.

@@ -80,7 +80,7 @@ async function harness(server) {
     return h.results().at(-1).text;
   }
 
-  return { h, wiki };
+  return { h, wiki, query: (input) => invoke("query", input) };
 }
 function request(offset = 0) {
   const zone = Intl.supportedValuesOf("timeZone").find(
@@ -273,3 +273,150 @@ for (const denied of ["local opt-out", "shared"])
       await h.close(ctx);
     }
   });
+
+test("scripted owner sessions: missed with reason vs unconfirmed, atomic replan, cross-session completion and evidence", async (t) => {
+  const box = await setup(t);
+  let { h, wiki, query } = await harness(box.server);
+  const origin = h.workspace;
+  let other;
+  try {
+    const guide = read(await wiki("accountability"));
+    assert.match(JSON.stringify([...h.sections()]), /Silence is unconfirmed/);
+    assert.ok(guide.actions && guide.history);
+    for (const [id, schema] of [
+      ["actions", guide.actions],
+      ["events", guide.history],
+    ]) {
+      assert.match(await wiki("save", id, 0, schema), /"revision":1/);
+    }
+    const req = request(2600);
+    for (const id of ["alpha", "beta"]) {
+      const plan = read(
+        await wiki("follow", id, 0, {
+          event: "agreed",
+          title: id,
+          collection: "actions",
+          history: "events",
+          zone: req.zone,
+          due: req.at,
+          report: "Please keep me accountable",
+        }),
+      );
+      assert.equal(plan.review?.workflow, "follow", JSON.stringify(plan));
+    }
+    const jobs = await until(
+      async () => read(await wiki("reviews")).items,
+      (items) =>
+        items.length === 2 && items.every((r) => r.state === "awaiting"),
+    );
+    const token = jobs[0].token;
+    assert.equal(jobs[1].token, token);
+    for (const id of ["alpha", "beta"]) {
+      const check = read(
+        await wiki("follow", id, 1, { event: "check", token }),
+      );
+      assert.equal(check.status, "open");
+      assert.equal(check.checks, 1);
+      assert.ok(check.review.next);
+      assert.match(
+        await wiki("follow", id, 2, { event: "check", token }),
+        /stale/,
+      );
+    }
+    assert.deepEqual(read(await wiki("due", token)).items, []);
+    await h.close(ctx);
+    box.server = await box.server.restart(ctx);
+    ({ h, wiki, query } = await harness(box.server));
+    other = await harness(box.server);
+    const afterRestart = read(await wiki("reviews")).items;
+    assert.equal(afterRestart.length, 2);
+    assert.ok(
+      afterRestart.every(
+        (item) =>
+          item.state === "armed" &&
+          item.workspace === origin &&
+          Date.parse(item.next) > Date.now(),
+      ),
+    );
+    assert.equal(
+      read(
+        await query({
+          collection: "events",
+          where: { field: "event", op: "eq", value: "missed" },
+        }),
+      ).matched,
+      0,
+    );
+    const newDue = request(86400000).at;
+    const miss = {
+      event: "missed",
+      report: "I put it off and forgot",
+      due: newDue,
+    };
+    const moved = read(await other.wiki("follow", "alpha", 2, miss));
+    assert.equal(moved.original_due, req.at);
+    assert.equal(moved.due, newDue);
+    assert.equal(moved.review.workspace, origin);
+    assert.match(await other.wiki("follow", "alpha", 2, miss), /conflict/);
+    const done = read(
+      await other.wiki("follow", "beta", 2, {
+        event: "done",
+        report: "I finished beta",
+      }),
+    );
+    assert.equal(done.status, "done");
+    assert.equal(done.review, null);
+    assert.deepEqual(
+      read(await wiki("reviews")).items.map((x) => x.id),
+      ["alpha"],
+    );
+    const history = read(
+      await query({
+        collection: "events",
+        where: { field: "action", op: "eq", value: "alpha" },
+        orderBy: [{ field: "step", direction: "asc" }],
+        select: ["event", "report", "prior_due", "next_due"],
+      }),
+    );
+    assert.deepEqual(
+      history.items.map((r) => r.values.event),
+      ["agreed", "check", "missed"],
+    );
+    assert.equal(history.items[2].values.report, miss.report);
+    assert.equal(history.items[2].values.prior_due, req.at);
+    assert.equal(history.items[2].values.next_due, newDue);
+    assert.equal(
+      read(
+        await query({
+          collection: "events",
+          where: { field: "event", op: "eq", value: "missed" },
+        }),
+      ).matched,
+      1,
+    );
+    // An incompatible ledger cannot leave a partial update or an orphan review.
+    const bad = {
+      ...guide.history,
+      fields: { ...guide.history.fields, report: "number" },
+    };
+    await wiki("save", "bad-events", 0, bad);
+    assert.match(
+      await wiki("follow", "bad-example", 0, {
+        event: "agreed",
+        collection: "actions",
+        history: "bad-events",
+        title: "Synthetic",
+        due: newDue,
+        zone: req.zone,
+        report: "Please follow up",
+      }),
+      /error/,
+    );
+    assert.match(await wiki("read", "bad-example"), /not found/);
+    assert.equal(read(await query({ collection: "bad-events" })).matched, 0);
+    assert.equal(read(await wiki("reviews")).items.length, 1);
+  } finally {
+    await other?.h.close(ctx);
+    await h.close(ctx);
+  }
+});

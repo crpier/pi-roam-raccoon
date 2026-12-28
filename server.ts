@@ -36,6 +36,7 @@ import {
   type Review,
   type Gate,
 } from "./attention.ts";
+import { guide, planFollow } from "./follow.ts";
 import { catalog } from "./semantics.ts";
 import { validate } from "./schema.ts";
 import { collectionQuery } from "./query.ts";
@@ -304,6 +305,12 @@ export default defineFacet((host, self) => {
           });
         }, ctx),
       run: async ({ input: { op, id, revision, body }, workspace }, ctx) => {
+        if (op === "accountability")
+          return JSON.stringify(
+            id || revision || body
+              ? { error: "accountability takes empty id and body, revision 0" }
+              : guide,
+          );
         if (op === "semantics")
           return JSON.stringify(
             id || revision || body
@@ -313,7 +320,15 @@ export default defineFacet((host, self) => {
         const migrating = op === "preview" || op === "migrate";
         if (
           !migrating &&
-          !["directory", "query", "due", "reviews", "arm", "close"].includes(op)
+          ![
+            "directory",
+            "query",
+            "due",
+            "reviews",
+            "arm",
+            "close",
+            "follow",
+          ].includes(op)
         )
           await self.tx(async (tx) => {
             for (const { id, ...spec } of starters) {
@@ -631,6 +646,76 @@ export default defineFacet((host, self) => {
               ...(row.revision === current ? { review: await status() } : {}),
             });
           }
+          const lookup = async (target: string, pin?: number) => {
+            const live = await tx.get(heads, { id: target });
+            if (!live) return undefined;
+            const n = pin ?? live.revision;
+            if (!n) return undefined;
+            const row = await tx.get(versions, { id: target, revision: n });
+            return row ? JSON.parse(row.body) : undefined;
+          };
+          if (op === "follow") {
+            if (current !== revision)
+              return fail("revision conflict; read current action and history");
+            const previous = current
+              ? (await tx.get(versions, { id, revision }))!.body
+              : undefined;
+            const row = await tx.get(reviews, { id });
+            const now = Date.now();
+            let plan;
+            try {
+              plan = await planFollow(
+                {
+                  id,
+                  revision,
+                  body,
+                  workspace,
+                  now,
+                  previous,
+                  review: row ? decode(row) : undefined,
+                },
+                lookup,
+              );
+            } catch (e) {
+              if (e instanceof RangeError) return fail(e.message);
+              throw e;
+            }
+            // Validate both documents before touching any table. One stale
+            // revision cannot append an event or bring a cancelled review back.
+            const eventId = uuidv7();
+            if (
+              eventId === id ||
+              (await tx.get(heads, { id: eventId })) ||
+              (await tx.get(removed, { id: eventId }))
+            )
+              return fail("event id unavailable");
+            const next = { id, revision: current + 1 };
+            for (const [head, doc] of [
+              [next, plan.action],
+              [{ id: eventId, revision: 1 }, plan.entry],
+            ] as const) {
+              const schema = (await tx.get(heads, {
+                id: String(doc.collection),
+              }))!.revision;
+              tx.put(schemas, { ...head, schema });
+              tx.put(versions, {
+                ...head,
+                body: JSON.stringify(doc),
+                source: workspace,
+                at: new Date(now).toISOString(),
+              });
+              tx.put(heads, head);
+            }
+            if (plan.review) tx.put(reviews, encode(plan.review));
+            else tx.delete(reviews, { id });
+            return JSON.stringify({
+              ...next,
+              ...plan.result,
+              history: plan.history,
+              eventId,
+              review: plan.review ? summary(plan.review) : null,
+            });
+          }
           const managing = op === "arm" || op === "close";
           if (!managing && op !== "save" && op !== "correct" && op !== "file")
             return fail("unknown operation");
@@ -667,14 +752,7 @@ export default defineFacet((host, self) => {
               managing ? "save" : op,
               raw,
               previous,
-              async (target, pin) => {
-                const live = await tx.get(heads, { id: target });
-                if (!live) return undefined;
-                const n = pin ?? live.revision;
-                if (!n) return undefined;
-                const row = await tx.get(versions, { id: target, revision: n });
-                return row ? JSON.parse(row.body) : undefined;
-              },
+              lookup,
             );
           } catch (e) {
             if (e instanceof RangeError && current !== revision)
